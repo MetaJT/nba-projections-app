@@ -48,3 +48,11 @@ After the last ticket of a feature merges and the end-to-end run passes, the orc
 opens `feature/<name>` into `main` and adds the `ship` label. CI runs. `ship.yml` merges
 the pull request on success, using the exact commit CI tested. Feature 1 is the
 exception: it is merged by hand after Jordan's approval.
+
+- `ci.yml` does not run when a label is added, so `ship.yml` only sees the `ship` label if
+  it is on the pull request when CI completes. Add the label when the pull request is
+  opened. If it was added after CI finished, rerun CI on the pull request.
+- A merge made by `ship.yml` uses `GITHUB_TOKEN`, so it does not trigger other workflows:
+  there is no `push` event on `main` after it. Scheduled workflows are unaffected because
+  they read `main` when they run, but a future workflow triggered by `push` to `main` will
+  not fire after a `ship.yml` merge.

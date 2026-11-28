@@ -10,6 +10,9 @@ exporters:
   file:
     path: telemetry/output/claude-code.json
     create_directory: true
+    rotation:
+      max_megabytes: 10
+      max_backups: 3
 
 service:
   pipelines:
