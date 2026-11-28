@@ -4,14 +4,17 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   ci:
     runs-on: ubuntu-latest
     steps:
       - name: Check out the code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
@@ -19,9 +22,9 @@ jobs:
         run: pip install -e ".[dev]"
       - name: Gate 1, lint
         run: ruff check .
-      - name: Gate 2, format
+      - name: Gate 1, format
         run: ruff format --check .
-      - name: Gate 3, types
+      - name: Gate 2, types
         run: mypy
-      - name: Gates 4 and 5, tests and coverage
+      - name: Gates 3 and 4, tests and coverage
         run: pytest --cov=nba_bot --cov-branch --cov-fail-under=80

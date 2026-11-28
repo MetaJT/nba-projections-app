@@ -62,6 +62,10 @@ collector from there).
 
 This path is gitignored (`telemetry/output/`). The output must never be committed.
 
+The collector rotates the file at about 10 MB and keeps 3 older files. The rotated files
+land in `telemetry/output/` next to the main file, so they are gitignored too and must
+never be committed.
+
 ## Stop
 
 Press Ctrl-C in the collector's terminal. If the collector is not running, Claude Code
