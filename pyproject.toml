@@ -25,7 +25,7 @@ dev = [
 ]
 
 [tool.setuptools]
-packages = ["nba_bot"]
+packages = ["nba_bot", "nba_bot.storage"]
 
 [tool.setuptools.dynamic]
 version = { attr = "nba_bot.__version__" }
