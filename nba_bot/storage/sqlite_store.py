@@ -3,10 +3,10 @@
 import sqlite3
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 
-from nba_bot.domain import PlayerInfo, Team
+from nba_bot.domain import GameStatus, PlayerGameLog, PlayerInfo, ScheduledGame, Team
 from nba_bot.storage.migrations import apply_migrations
 
 
@@ -16,6 +16,34 @@ def _to_text(at: datetime) -> str:
 
 def _from_text(text: str) -> datetime:
     return datetime.fromisoformat(text).astimezone(UTC)
+
+
+_GAME_COLUMNS = "game_id, season, game_date, tipoff_utc, home_team_id, away_team_id, status"
+_LOG_FIELDS = (
+    "game_id player_id team_id opponent_team_id season game_date is_home minutes "
+    "pts reb ast oreb dreb fgm fga fg3m fg3a ftm fta stl blk tov pf plus_minus"
+).split()
+_LOG_COLUMNS = ", ".join(_LOG_FIELDS)
+
+
+def _game_from_row(row: tuple[object, ...]) -> ScheduledGame:
+    return ScheduledGame(
+        game_id=str(row[0]),
+        season=str(row[1]),
+        game_date=date.fromisoformat(str(row[2])),
+        tipoff_utc=_from_text(str(row[3])),
+        home_team_id=int(str(row[4])),
+        away_team_id=int(str(row[5])),
+        status=GameStatus(str(row[6])),
+    )
+
+
+def _log_from_row(row: tuple[object, ...]) -> PlayerGameLog:
+    values: dict[str, object] = dict(zip(_LOG_FIELDS, row, strict=True))
+    values["game_date"] = date.fromisoformat(str(values["game_date"]))
+    values["is_home"] = bool(values["is_home"])
+    values["minutes"] = float(str(values["minutes"]))
+    return PlayerGameLog(**values)  # type: ignore[arg-type]
 
 
 class SqliteStore:
@@ -87,3 +115,75 @@ class SqliteStore:
                 "ON CONFLICT(resource) DO UPDATE SET fetched_at = excluded.fetched_at",
                 (resource, _to_text(at)),
             )
+
+    def upsert_games(self, games: Sequence[ScheduledGame], at: datetime) -> None:
+        stamp = _to_text(at)
+        with self._transaction():
+            self._conn.executemany(
+                f"INSERT INTO games ({_GAME_COLUMNS}, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(game_id) DO UPDATE SET "
+                "season = excluded.season, game_date = excluded.game_date, "
+                "tipoff_utc = excluded.tipoff_utc, home_team_id = excluded.home_team_id, "
+                "away_team_id = excluded.away_team_id, status = excluded.status, "
+                "updated_at = excluded.updated_at",
+                [
+                    (
+                        g.game_id,
+                        g.season,
+                        g.game_date.isoformat(),
+                        _to_text(g.tipoff_utc),
+                        g.home_team_id,
+                        g.away_team_id,
+                        g.status.value,
+                        stamp,
+                    )
+                    for g in games
+                ],
+            )
+
+    def get_game(self, game_id: str) -> ScheduledGame | None:
+        row = self._conn.execute(
+            f"SELECT {_GAME_COLUMNS} FROM games WHERE game_id = ?", (game_id,)
+        ).fetchone()
+        return None if row is None else _game_from_row(row)
+
+    def games_on(self, game_date: date) -> list[ScheduledGame]:
+        rows = self._conn.execute(
+            f"SELECT {_GAME_COLUMNS} FROM games WHERE game_date = ? ORDER BY tipoff_utc, game_id",
+            (game_date.isoformat(),),
+        ).fetchall()
+        return [_game_from_row(r) for r in rows]
+
+    def upsert_player_game_logs(self, logs: Sequence[PlayerGameLog]) -> None:
+        placeholders = ", ".join("?" for _ in _LOG_FIELDS)
+        updates = ", ".join(
+            f"{c} = excluded.{c}" for c in _LOG_FIELDS if c not in ("game_id", "player_id")
+        )
+        rows = []
+        for log in logs:
+            row = [getattr(log, f) for f in _LOG_FIELDS]
+            row[_LOG_FIELDS.index("game_date")] = log.game_date.isoformat()
+            row[_LOG_FIELDS.index("is_home")] = 1 if log.is_home else 0
+            rows.append(tuple(row))
+        with self._transaction():
+            self._conn.executemany(
+                f"INSERT INTO player_game_logs ({_LOG_COLUMNS}) VALUES ({placeholders}) "
+                f"ON CONFLICT(game_id, player_id) DO UPDATE SET {updates}",
+                rows,
+            )
+
+    def player_logs_before(self, player_id: int, season: str, before: date) -> list[PlayerGameLog]:
+        rows = self._conn.execute(
+            f"SELECT {_LOG_COLUMNS} FROM player_game_logs "
+            "WHERE player_id = ? AND season = ? AND game_date < ? "
+            "ORDER BY game_date DESC, game_id DESC",
+            (player_id, season, before.isoformat()),
+        ).fetchall()
+        return [_log_from_row(r) for r in rows]
+
+    def get_game_log(self, game_id: str, player_id: int) -> PlayerGameLog | None:
+        row = self._conn.execute(
+            f"SELECT {_LOG_COLUMNS} FROM player_game_logs WHERE game_id = ? AND player_id = ?",
+            (game_id, player_id),
+        ).fetchone()
+        return None if row is None else _log_from_row(row)
