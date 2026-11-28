@@ -1,7 +1,7 @@
 # 04: Factory telemetry to a local file collector
 
 **Feature:** scaffold
-**Status:** in progress (PR #5, round 2: amended after criterion 8 failed in round 1)
+**Status:** merged (PR #5, after 2 rounds)
 
 > **Checks for this ticket:** the CI gates are not in force yet. No ruleset requires the
 > `ci` check until feature 1 merges to `main` and Jordan applies the ruleset. The reviewer
