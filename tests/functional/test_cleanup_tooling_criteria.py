@@ -31,14 +31,13 @@ RUFF = shutil.which(
 PLUGIN = """
 import json
 import os
+from pathlib import Path
 
 import pytest
 
 
 @pytest.fixture(autouse=True)
-def _repoint(request, monkeypatch):
-    from pathlib import Path
-
+def _repoint(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
     for name, value in json.loads(os.environ["REPOINT"]).items():
         assert hasattr(request.module, name), f"{request.module.__name__} has no {name}"
         monkeypatch.setattr(request.module, name, Path(value))
