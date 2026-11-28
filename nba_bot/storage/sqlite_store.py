@@ -1,7 +1,8 @@
 """SQLite implementation of the Store protocol."""
 
 import sqlite3
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -20,13 +21,29 @@ def _from_text(text: str) -> datetime:
 class SqliteStore:
     def __init__(self, path: Path | str) -> None:
         self._conn = sqlite3.connect(str(path), isolation_level=None)
-        apply_migrations(self._conn)
+        try:
+            apply_migrations(self._conn)
+        except BaseException:
+            if self._conn.in_transaction:
+                self._conn.rollback()
+            self._conn.close()
+            raise
+
+    @contextmanager
+    def _transaction(self) -> Iterator[None]:
+        self._conn.execute("BEGIN")
+        try:
+            yield
+        except BaseException:
+            self._conn.execute("ROLLBACK")
+            raise
+        self._conn.execute("COMMIT")
 
     def close(self) -> None:
         self._conn.close()
 
     def upsert_teams(self, teams: Sequence[Team]) -> None:
-        with self._conn:
+        with self._transaction():
             self._conn.executemany(
                 "INSERT INTO teams (team_id, abbr, name) VALUES (?, ?, ?) "
                 "ON CONFLICT(team_id) DO UPDATE SET abbr = excluded.abbr, name = excluded.name",
@@ -41,7 +58,7 @@ class SqliteStore:
 
     def upsert_players(self, players: Sequence[PlayerInfo], at: datetime) -> None:
         stamp = _to_text(at)
-        with self._conn:
+        with self._transaction():
             self._conn.executemany(
                 "INSERT INTO players (player_id, full_name, team_id, updated_at) "
                 "VALUES (?, ?, ?, ?) ON CONFLICT(player_id) DO UPDATE SET "
@@ -64,7 +81,7 @@ class SqliteStore:
         return None if row is None else _from_text(row[0])
 
     def mark_fetched(self, resource: str, at: datetime) -> None:
-        with self._conn:
+        with self._transaction():
             self._conn.execute(
                 "INSERT INTO fetch_log (resource, fetched_at) VALUES (?, ?) "
                 "ON CONFLICT(resource) DO UPDATE SET fetched_at = excluded.fetched_at",

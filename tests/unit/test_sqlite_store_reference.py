@@ -1,9 +1,12 @@
 """Unit tests for SqliteStore reference data and fetch_log methods."""
 
 import inspect
+import sqlite3
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
+
+import pytest
 
 from nba_bot.domain import PlayerInfo, Team
 from nba_bot.storage.base import Store
@@ -104,3 +107,19 @@ def test_no_sqlite_outside_storage() -> None:
             continue
         text = path.read_text()
         assert "import sqlite3" not in text and "from sqlite3" not in text, path
+
+
+def test_upsert_teams_is_atomic() -> None:
+    store = SqliteStore(":memory:")
+    bad = Team(2, None, "x")  # type: ignore[arg-type]
+    with pytest.raises(sqlite3.IntegrityError):
+        store.upsert_teams([Team(1, "A", "a"), bad])
+    assert store.get_team(1) is None
+
+
+def test_upsert_players_is_atomic() -> None:
+    store = SqliteStore(":memory:")
+    bad = PlayerInfo(2, None, None)  # type: ignore[arg-type]
+    with pytest.raises(sqlite3.IntegrityError):
+        store.upsert_players([PlayerInfo(1, "A", None), bad], datetime(2026, 11, 28, tzinfo=UTC))
+    assert store.get_player(1) is None
