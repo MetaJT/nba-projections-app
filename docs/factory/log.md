@@ -10,3 +10,4 @@ One entry per ticket, added by the orchestrator when the ticket closes.
 | scaffold/04-telemetry-local-collector | scaffold | no | 1 (manual criterion 8 failed: project settings env not applied; design revised to launcher) | no | Asked for the manual checks to be run for him; approved PyYAML |
 | core/01-cleanup-test-tooling | core | no | 1 (reviewer sent validator test back: missing type hints in plugin string) | no | None (Jordan pre-approved ticket merges) |
 | core/02-cleanup-ci-and-ops | core | yes | 0 | no | None (Jordan pre-approved ticket merges) |
+| core/03-domain-clock-seasons | core | yes | 0 | no | None (Jordan pre-approved ticket merges) |

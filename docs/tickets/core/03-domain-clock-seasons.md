@@ -1,7 +1,7 @@
 # 03: Domain types, clock, and season helpers
 
 **Feature:** core
-**Status:** todo
+**Status:** merged (PR #9)
 
 ## Goal
 
