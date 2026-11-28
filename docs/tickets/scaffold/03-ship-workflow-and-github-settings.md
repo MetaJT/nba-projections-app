@@ -35,8 +35,11 @@ Design references: section 2.6 (`ship.yml`, deploy flow, settings), decision D7.
   1. Create the `ship` label.
   2. Settings, Actions, General, Workflow permissions: allow GitHub Actions to create and
      approve pull requests.
-  3. A branch ruleset on `main`: require a pull request before merging, require the `ci`
-     status check to pass, block force pushes, block deletion. Marked as required (D7), to
+  3. A branch ruleset on `main`: require a pull request before merging (with required
+     approvals set to 0), require the `ci` status check to pass, block force pushes, block
+     deletion. Required approvals are 0 because any higher number would stop `ship.yml`
+     from merging; the human gate is the `ship` label, which only users with write access
+     can apply. Marked as required (D7), to
      be applied right after feature 1 merges (the `ci` check must have run once before it
      can be required). The ruleset targets `main` only, so `bot-data` is not covered and
      `GITHUB_TOKEN` can force-push it.
@@ -88,8 +91,10 @@ Design references: section 2.6 (`ship.yml`, deploy flow, settings), decision D7.
     `DISCORD_WEBHOOK_URL_STAGING` before feature 7 starts.
 11. Given the ruleset section of the doc, when read, then it lists exactly these rules for
     `main`: require a pull request, require the status check named `ci`, block force
-    pushes, block deletion; it says the ruleset is required, not optional; and it says
-    `bot-data` is not targeted by the ruleset.
+    pushes, block deletion; it says the "require a pull request" rule sets required
+    approvals to 0; it says the `ship` label, which only users with write access can apply,
+    is the human gate in place of an approval; it says the ruleset is required, not
+    optional; and it says `bot-data` is not targeted by the ruleset.
 12. Given the doc, when searched for `https://discord.com/api/webhooks` or
     `discordapp.com/api/webhooks`, then there are no matches.
 
