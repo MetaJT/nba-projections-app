@@ -91,6 +91,8 @@ def test_criterion_1_package_installed() -> None:
     [["ruff", "check", "."], ["ruff", "format", "--check", "."], ["mypy"]],
     ids=lambda c: " ".join(c),
 )
+# Kept on purpose: CI gates 1-3 run the same commands, but this is the named test that maps
+# scaffold/01 criterion 9 to a check, and it gives the same result locally before a push.
 def test_criterion_9_static_gates(cmd: list[str]) -> None:
     result = subprocess.run(
         [sys.executable, "-m", *cmd], capture_output=True, text=True, cwd=ROOT, check=False
