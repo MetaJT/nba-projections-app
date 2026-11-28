@@ -25,3 +25,4 @@
 {"ticket": "04-telemetry-local-collector", "feature": "scaffold", "worker": "validator", "model": "sonnet", "round": 2, "result": "passed", "reason": null, "date": "2026-11-28"}
 {"ticket": "04-telemetry-local-collector", "feature": "scaffold", "worker": "reviewer", "model": "opus", "round": 2, "result": "passed", "reason": null, "date": "2026-11-28"}
 {"ticket": null, "feature": "scaffold", "worker": "validator (end-to-end)", "model": "sonnet", "round": 1, "result": "passed", "reason": null, "date": "2026-11-28"}
+{"ticket": null, "feature": "core", "worker": "tpm", "model": "opus", "round": 1, "result": "passed", "reason": null, "date": "2026-11-28"}

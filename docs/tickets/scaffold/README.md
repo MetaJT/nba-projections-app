@@ -16,6 +16,15 @@ information only.
 Feature 1 is merged into `main` by hand after Jordan's approval, because `ship.yml` only
 runs once it is on `main`.
 
+**Feature status: merged into `main`** via PR #6 on 2026-11-28 (merged by hand, as planned).
+
+**Jordan's manual GitHub settings applied on 2026-11-28** (docs/ops/github-settings.md):
+
+- the `ship` label created;
+- Actions workflow permission to create and approve pull requests enabled;
+- the `main` ruleset: pull request required with 0 approvals, required `ci` status check,
+  force pushes blocked, deletion blocked, empty bypass list, targeting `main` only.
+
 | Order | Ticket | Summary | Depends on | Status |
 | --- | --- | --- | --- | --- |
 | 1 | [01-package-and-tooling](01-package-and-tooling.md) | `pyproject.toml` with pinned deps and tool config, `nba_bot` package with `--help`/`--version` CLI, socket-blocking `conftest.py`, test folders, `.gitignore`, README commands | None | merged (PR #2) |
@@ -33,6 +42,6 @@ sign-off.
 | During ticket 04 review | Install `otelcol-contrib`, start it per `docs/ops/telemetry.md`, and confirm criteria 8 and 9 by launching `python telemetry/run_claude.py -p "say hi"` from a clean shell |
 | From ticket 04 on | Start every factory session with `python telemetry/run_claude.py` (plain `claude` exports no telemetry) |
 | Before merging feature 1 to `main` | Merge by hand (ship.yml is not on `main` yet) |
-| Right after feature 1 merges | Apply docs/ops/github-settings.md: the `main` ruleset (required, D7), the `ship` label, and the Actions permission to create and approve pull requests |
+| Right after feature 1 merges | Apply docs/ops/github-settings.md: the `main` ruleset (required, D7), the `ship` label, and the Actions permission to create and approve pull requests. Done 2026-11-28 |
 | Before feature 5 merges | Add the `DISCORD_WEBHOOK_URL` Actions secret |
 | Before feature 7 starts | Add the `DISCORD_WEBHOOK_URL_STAGING` Actions secret |
