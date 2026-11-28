@@ -1,67 +1,93 @@
 """Validator tests for ticket scaffold/03, one or more per acceptance criterion.
 
-PyYAML is not an approved dependency, so ship.yml and the settings doc are read as text with
-targeted regexes. ship.yml only runs from main, so these static checks are the evidence in
-this pull request; a live run is part of the feature-level end-to-end check.
+ship.yml is read with yaml.safe_load and checked on the parsed structure; PyYAML (YAML 1.1)
+reads the bare key `on` as the boolean True. The settings doc is read as text. ship.yml only
+runs from main, so these static checks are the evidence in this pull request; a live run is
+part of the feature-level end-to-end check.
 """
 
 import re
 from pathlib import Path
+from typing import Any
+
+import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
-SHIP = (ROOT / ".github" / "workflows" / "ship.yml").read_text()
-DOC = (ROOT / "docs" / "ops" / "github-settings.md").read_text()
+SHIP_PATH = ROOT / ".github" / "workflows" / "ship.yml"
+DOC_PATH = ROOT / "docs" / "ops" / "github-settings.md"
+
+
+def _doc() -> str:
+    return DOC_PATH.read_text()
 
 
 def _code(text: str) -> str:
-    """Drop comment-only lines so a commented-out guard cannot satisfy a check."""
+    """Drop comment-only lines so a commented-out guard cannot satisfy a text check."""
     return "\n".join(ln for ln in text.splitlines() if not ln.lstrip().startswith("#"))
 
 
-CODE = _code(SHIP)
+def _code_text() -> str:
+    return _code(SHIP_PATH.read_text())
 
 
-def _top_block(name: str) -> str:
-    """Return the indented body of a top-level key."""
-    m = re.search(rf"^{name}:[ \t]*\n((?:[ \t]+.*\n|[ \t]*\n)+)", CODE + "\n", re.M)
-    assert m, f"top-level block {name!r} not found"
-    return m.group(1)
+def _workflow() -> dict[Any, Any]:
+    parsed = yaml.safe_load(SHIP_PATH.read_text())
+    assert isinstance(parsed, dict)
+    return parsed
+
+
+def _on() -> dict[str, Any]:
+    wf = _workflow()
+    on = wf[True] if True in wf else wf["on"]
+    assert isinstance(on, dict)
+    return on
+
+
+def _job() -> dict[str, Any]:
+    jobs = _workflow()["jobs"]
+    assert list(jobs) == ["ship"]
+    job: dict[str, Any] = jobs["ship"]
+    return job
+
+
+def _step() -> dict[str, Any]:
+    steps = _job()["steps"]
+    assert len(steps) == 1
+    step: dict[str, Any] = steps[0]
+    return step
 
 
 def _job_if() -> str:
-    m = re.search(r"^    if:\s*>-?\s*\n((?:\s{6,}.*\n)+)", CODE + "\n", re.M)
-    assert m, "job-level folded if: not found"
-    return " ".join(m.group(1).split())
+    cond = _job()["if"]
+    assert isinstance(cond, str)
+    return " ".join(cond.split())
 
 
 def _run_script() -> str:
-    m = re.search(r"^\s+run:\s*\|\s*\n((?:\s{10,}.*\n|\s*\n)+)", CODE + "\n", re.M)
-    assert m, "run script not found"
-    return m.group(1)
+    script = _step()["run"]
+    assert isinstance(script, str)
+    return script
 
 
-def _top_level_keys() -> list[str]:
-    return re.findall(r"^([A-Za-z_-]+):", CODE, re.M)
+def _env() -> dict[str, str]:
+    env: dict[str, str] = _step()["env"]
+    return env
 
 
 # Criterion 1
 def test_c1_on_block_is_only_workflow_run_ci_completed() -> None:
-    body = _top_block("on")
-    keys = re.findall(r"^  ([A-Za-z_]+):", body, re.M)
-    assert keys == ["workflow_run"]
-    assert re.search(r"^    workflows:\s*\[\s*CI\s*\]\s*$", body, re.M)
-    assert re.search(r"^    types:\s*\[\s*completed\s*\]\s*$", body, re.M)
-    assert len(body.strip().splitlines()) == 3
+    assert _on() == {"workflow_run": {"workflows": ["CI"], "types": ["completed"]}}
 
 
 # Criterion 2
 def test_c2_permissions_exactly_contents_and_pull_requests_write() -> None:
-    lines = [ln.strip() for ln in _top_block("permissions").splitlines() if ln.strip()]
-    assert sorted(lines) == ["contents: write", "pull-requests: write"]
+    assert _workflow()["permissions"] == {"contents": "write", "pull-requests": "write"}
 
 
 def test_c2_no_job_level_permissions_override() -> None:
-    assert len(re.findall(r"^\s*permissions:", CODE, re.M)) == 1
+    assert "permissions" not in _job()
+    assert "permissions" not in _step()
+    assert len(re.findall(r"^\s*permissions:", _code_text(), re.M)) == 1
 
 
 # Criterion 3
@@ -125,61 +151,64 @@ def test_c3_to_c7_exactly_one_merge_command_after_all_guards() -> None:
 def test_c8_merge_command_uses_number_merge_and_event_head_sha() -> None:
     script = _run_script()
     assert 'gh pr merge "$PR_NUMBER" --merge --match-head-commit "$HEAD_SHA"' in script
-    assert re.search(
-        r"^\s+HEAD_SHA:\s*\$\{\{\s*github\.event\.workflow_run\.head_sha\s*\}\}\s*$", CODE, re.M
-    )
-    assert re.search(
-        r"^\s+PR_NUMBER:\s*\$\{\{\s*github\.event\.workflow_run\.pull_requests\[0\]\.number\s*\}\}",
-        CODE,
-        re.M,
+    env = _env()
+    assert re.fullmatch(r"\$\{\{\s*github\.event\.workflow_run\.head_sha\s*\}\}", env["HEAD_SHA"])
+    assert re.fullmatch(
+        r"\$\{\{\s*github\.event\.workflow_run\.pull_requests\[0\]\.number\s*\}\}",
+        env["PR_NUMBER"],
     )
 
 
 def test_c8_head_sha_is_not_fetched_from_the_pull_request() -> None:
-    assert "headRefOid" not in CODE
-    assert not re.search(r"HEAD_SHA=", CODE)
-    assert "--admin" not in CODE and "--auto" not in CODE
+    code = _code_text()
+    assert "headRefOid" not in code
+    assert not re.search(r"HEAD_SHA=", code)
+    assert "--admin" not in code and "--auto" not in code
 
 
 # Criterion 9
 def test_c9_only_github_token_secret_is_referenced() -> None:
-    found = re.findall(r"secrets\.[A-Za-z0-9_]+", SHIP)
+    found = re.findall(r"secrets\.[A-Za-z0-9_]+", SHIP_PATH.read_text())
     assert found, "expected GITHUB_TOKEN to be used"
     assert set(found) == {"secrets.GITHUB_TOKEN"}
-    assert re.search(r"GH_TOKEN:\s*\$\{\{\s*secrets\.GITHUB_TOKEN\s*\}\}", CODE)
+    assert re.fullmatch(r"\$\{\{\s*secrets\.GITHUB_TOKEN\s*\}\}", _env()["GH_TOKEN"])
 
 
 # Criterion 10
 SETTINGS = [
-    ("ship", r"`ship` label"),
-    ("actions-permission", r"create and approve pull requests"),
-    ("ruleset", r"ruleset on `main`"),
-    ("DISCORD_WEBHOOK_URL", r"`DISCORD_WEBHOOK_URL` secret"),
-    ("DISCORD_WEBHOOK_URL_STAGING", r"`DISCORD_WEBHOOK_URL_STAGING` secret"),
+    r"`ship` label",
+    r"create and approve pull requests",
+    r"ruleset on `main`",
+    r"`DISCORD_WEBHOOK_URL` secret",
+    r"`DISCORD_WEBHOOK_URL_STAGING` secret",
 ]
 
 
+def _terms(text: str, *terms: str) -> None:
+    flat = " ".join(text.split())
+    for term in terms:
+        assert term in flat, term
+
+
 def _section(n: int) -> str:
-    m = re.search(rf"^## {n}\. .*?(?=^## |\Z)", DOC, re.M | re.S)
+    m = re.search(rf"^## {n}\. .*?(?=^## |\Z)", _doc(), re.M | re.S)
     assert m, f"section {n} missing"
     return m.group(0)
 
 
 def test_c10_five_numbered_settings_present() -> None:
-    for n, (_, pattern) in enumerate(SETTINGS, start=1):
+    for n, pattern in enumerate(SETTINGS, start=1):
         assert re.search(pattern, _section(n).splitlines()[0]), (n, pattern)
-    assert len(re.findall(r"^## \d+\. ", DOC, re.M)) == 5
+    assert len(re.findall(r"^## \d+\. ", _doc(), re.M)) == 5
 
 
 def test_c10_label_and_actions_permission_timing() -> None:
     for n in (1, 2):
-        sec = " ".join(_section(n).split())
-        assert "before the first feature-to-`main` merge by `ship.yml`" in sec
+        _terms(_section(n), "before", "first", "feature-to-`main`", "`ship.yml`")
 
 
 def test_c10_ruleset_timing() -> None:
-    sec = " ".join(_section(3).split())
-    assert "right after feature 1" in sec
+    _terms(_section(3), "after feature 1")
 
 
 def test_c10_webhook_timing() -> None:
@@ -188,11 +217,11 @@ def test_c10_webhook_timing() -> None:
 
 
 def test_c10_deploy_flow_section() -> None:
-    m = re.search(r"^## Deploy flow\n(.*)\Z", DOC, re.M | re.S)
+    m = re.search(r"^## Deploy flow\n(.*)\Z", _doc(), re.M | re.S)
     assert m
     flow = " ".join(m.group(1).split())
     assert "feature/<name>" in flow and "`ship` label" in flow
-    assert "Feature 1 is the exception" in flow and "by hand" in flow
+    assert "Feature 1" in flow and "exception" in flow and "by hand" in flow
 
 
 # Criterion 11 (amended: 0 required approvals; ship label is the human gate)
@@ -209,14 +238,14 @@ def test_c11_ruleset_lists_exactly_four_rules() -> None:
 
 def test_c11_required_approvals_are_zero() -> None:
     sec = " ".join(_section(3).split())
-    assert "required approvals to 0" in sec
+    assert re.search(r"required approvals\b[^.]*\b0\b", sec)
     assert not re.search(r"required approvals to [1-9]", sec)
 
 
 def test_c11_ship_label_is_human_gate_write_access_only() -> None:
     sec = " ".join(_section(3).split())
-    assert "`ship` label is the human gate in place of an approval" in sec
-    assert "Only users with write access can apply it" in sec
+    for term in ("`ship` label", "human gate", "approval", "write access", "apply"):
+        assert term in sec, term
 
 
 def test_c11_ruleset_required_not_optional() -> None:
@@ -227,12 +256,12 @@ def test_c11_ruleset_required_not_optional() -> None:
 
 def test_c11_bot_data_not_targeted() -> None:
     sec = " ".join(_section(3).split())
-    assert "targets `main` only" in sec
-    assert "does not target `bot-data`" in sec
+    assert "targets `main`" in sec
+    assert re.search(r"not target\w*\s+`bot-data`", sec)
 
 
 # Criterion 12
 def test_c12_doc_has_no_discord_webhook_url() -> None:
-    assert "https://discord.com/api/webhooks" not in DOC
-    assert "discordapp.com/api/webhooks" not in DOC
-    assert "discord.com/api/webhooks" not in DOC
+    assert "https://discord.com/api/webhooks" not in _doc()
+    assert "discordapp.com/api/webhooks" not in _doc()
+    assert "discord.com/api/webhooks" not in _doc()

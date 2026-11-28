@@ -1,28 +1,20 @@
 """Unit tests for the telemetry launcher."""
 
-import importlib.util
 import os
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
 
 import pytest
 
-LAUNCHER = Path(__file__).resolve().parents[2] / "telemetry" / "run_claude.py"
+
+@pytest.fixture
+def rc(load_launcher: Callable[[], ModuleType]) -> ModuleType:
+    return load_launcher()
 
 
-def _load() -> ModuleType:
-    spec = importlib.util.spec_from_file_location("run_claude", LAUNCHER)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-rc = _load()
-
-
-def test_telemetry_env_exact() -> None:
+def test_telemetry_env_exact(rc: ModuleType) -> None:
     assert dict(rc.TELEMETRY_ENV) == {
         "CLAUDE_CODE_ENABLE_TELEMETRY": "1",
         "OTEL_METRICS_EXPORTER": "otlp",
@@ -32,7 +24,7 @@ def test_telemetry_env_exact() -> None:
     }
 
 
-def test_build_env_overrides_and_does_not_mutate() -> None:
+def test_build_env_overrides_and_does_not_mutate(rc: ModuleType) -> None:
     base = {"PATH": "/usr/bin", "OTEL_METRICS_EXPORTER": "none"}
     result = rc.build_env(base)
     assert result == {"PATH": "/usr/bin", **rc.TELEMETRY_ENV}
@@ -41,7 +33,10 @@ def test_build_env_overrides_and_does_not_mutate() -> None:
 
 
 def test_main_returns_127_when_claude_missing(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    rc: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     monkeypatch.setenv("PATH", str(tmp_path))
     assert rc.main([]) == 127
@@ -51,7 +46,9 @@ def test_main_returns_127_when_claude_missing(
     assert len(lines) == 1 and lines[0].strip()
 
 
-def test_main_execs_claude_with_telemetry_env(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_main_execs_claude_with_telemetry_env(
+    rc: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
     calls: list[tuple[str, list[str], dict[str, str]]] = []
 
     def fake(file: str, args: list[str], env: dict[str, str]) -> None:
@@ -62,7 +59,7 @@ def test_main_execs_claude_with_telemetry_env(monkeypatch: pytest.MonkeyPatch) -
     assert calls == [("claude", ["claude", "-p", "say hi"], rc.build_env(os.environ))]
 
 
-def test_main_defaults_to_sys_argv(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_main_defaults_to_sys_argv(rc: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[list[str]] = []
     monkeypatch.setattr(os, "execvpe", lambda f, a, e: calls.append(a))
     monkeypatch.setattr(sys, "argv", ["run_claude.py", "--version"])
