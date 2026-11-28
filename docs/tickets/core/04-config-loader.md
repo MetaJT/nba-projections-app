@@ -42,6 +42,10 @@ decisions D4 (45 to 75 minute window), D6 (Eastern display), D9 (regular season 
     `state_branch` from `BOT_STATE_BRANCH` (default `bot-data`), `discord_webhook_url` from
     `DISCORD_WEBHOOK_URL` (default `None`). `load_config` reads only the `env` mapping it is
     given, never `os.environ` directly.
+  - Empty and whitespace-only values (section 3.3, decision R8): for each of the three
+    variables above, a value that is empty or only whitespace counts as unset, so the
+    default applies (`None` for `DISCORD_WEBHOOK_URL`). Any other value is used with
+    surrounding whitespace stripped.
   - `ConfigError` on a missing key, window weights that do not sum to 1.0, or
     `window_min >= window_max`.
 - Unit tests for `load_config`.
@@ -52,8 +56,10 @@ decisions D4 (45 to 75 minute window), D6 (Eastern display), D9 (regular season 
   receives it).
 - Checking the player ids against nba_api data (feature 3, against the saved fixture).
 - Any CLI command, and any use of the config by other modules.
-- Behavior when `DISCORD_WEBHOOK_URL` is set to an empty string (open question to the
-  architect; see the README). Tests must not assert either way until it is answered.
+- The `send` command's exit code 2 when `discord_webhook_url` is `None` and `--dry-run` is
+  not given (section 4.10, decision R8). `send` does not exist yet; that exit code is a
+  criterion of the feature 5 ticket that adds `send`. This ticket delivers the `None` it
+  depends on.
 - Validation the design does not list (for example unknown time zone names, negative
   minutes, or type checks on values).
 
@@ -94,9 +100,20 @@ decisions D4 (45 to 75 minute window), D6 (Eastern display), D9 (regular season 
    `ConfigError` is raised.
 10. Given `BotConfig`, `TrackedPlayer`, and `BaselineConfig` instances, when a field is
     assigned, then `dataclasses.FrozenInstanceError` is raised.
-11. Given `config/bot.toml`, when it is searched (case-insensitive) for `webhook`,
+11. Given `env = {"DISCORD_WEBHOOK_URL": ""}`, and separately
+    `env = {"DISCORD_WEBHOOK_URL": "  \t\n "}`, when `load_config` runs, then
+    `discord_webhook_url is None` in both cases (decision R8).
+12. Given `env = {"BOT_DB_PATH": "", "BOT_STATE_BRANCH": "   "}`, when `load_config` runs,
+    then `db_path == Path("state/nba_bot.sqlite3")` and `state_branch == "bot-data"` (the
+    defaults).
+13. Given `env = {"BOT_DB_PATH": "  /tmp/x.sqlite3 ", "BOT_STATE_BRANCH": " other\n",
+    "DISCORD_WEBHOOK_URL": " https://example.invalid/hook "}`, when `load_config` runs, then
+    `db_path == Path("/tmp/x.sqlite3")`, `state_branch == "other"`, and
+    `discord_webhook_url == "https://example.invalid/hook"` (surrounding whitespace
+    stripped).
+14. Given `config/bot.toml`, when it is searched (case-insensitive) for `webhook`,
     `discord.com/api`, `token`, and `secret`, then there are no matches.
-12. Given the repository root, when the four CI gates run, then all pass and coverage stays
+15. Given the repository root, when the four CI gates run, then all pass and coverage stays
     at or above 80%.
 
 ## Dependencies
