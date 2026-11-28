@@ -13,3 +13,4 @@ venv/
 htmlcov/
 coverage.xml
 state/
+telemetry/output/

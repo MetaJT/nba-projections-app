@@ -1,0 +1,74 @@
+# Factory telemetry (local collector)
+
+Claude Code sends usage telemetry (tokens, cost, time) over OTLP to a collector on this
+machine. The collector writes it to a file. There is no hosted backend, token, or cost.
+The telemetry settings are set by the launcher `telemetry/run_claude.py`; the collector
+config is `telemetry/otel-collector.yaml`.
+
+## Install
+
+```
+brew install opentelemetry-collector-contrib
+```
+
+Or download the `otelcol-contrib` release binary for your platform from
+https://github.com/open-telemetry/opentelemetry-collector-releases/releases and put it on
+your `PATH`. Check with `otelcol-contrib --version`.
+
+## Start
+
+From the repository root:
+
+```
+otelcol-contrib --config telemetry/otel-collector.yaml
+```
+
+The file exporter creates `telemetry/output/` on first start. Leave it running in its own terminal, then launch Claude Code (next section). The
+collector listens on `localhost:4317` (OTLP over gRPC) only.
+
+To check the config without starting it:
+
+```
+otelcol-contrib validate --config telemetry/otel-collector.yaml
+```
+
+## Launch
+
+From the repository root:
+
+```
+python telemetry/run_claude.py
+```
+
+Put any `claude` arguments after it, for example `python telemetry/run_claude.py -p "say hi"`.
+The launcher sets the telemetry variables and then replaces itself with `claude`. A session
+started with plain `claude` exports nothing.
+
+## Confirm data is arriving
+
+Run a session through the launcher and wait about a minute for the export
+interval. Then:
+
+```
+grep -c 'claude_code\.' telemetry/output/claude-code.json
+```
+
+A number above zero means records are arriving.
+
+## Output file
+
+`telemetry/output/claude-code.json` (relative to the repository root, so start the
+collector from there).
+
+This path is gitignored (`telemetry/output/`). The output must never be committed.
+
+## Stop
+
+Press Ctrl-C in the collector's terminal. If the collector is not running, Claude Code
+still works; the export just fails quietly.
+
+## Personal data
+
+Raw records contain `user.email` and account ids. Never paste raw records into pull
+requests, tickets, `docs/factory/*`, or logs. Notes give only counts and metric, event, or
+attribute names.
