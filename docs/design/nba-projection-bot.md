@@ -1,0 +1,1173 @@
+# Technical Design: NBA Projection Bot (v1 MVP)
+
+**Status:** signed off by Jordan (2026-11-28). His answers to the open questions are
+recorded as decisions in section 7.2. No questions remain open (7.3).
+**Source:** docs/PRD.md (v1)
+
+---
+
+## 1. Summary
+
+A Python application, run only by GitHub Actions scheduled workflows, that:
+
+1. Ingests the NBA season schedule, league-wide player game logs, and league-wide team
+   stats through a data-provider interface (nba_api is the only MVP stats provider).
+2. About 60 minutes before each tip-off involving a tracked player, re-checks the player's
+   status, computes a points / rebounds / assists projection with a swappable projection
+   model (the v1 statistical baseline), and posts one Discord message per player-game
+   through a webhook.
+3. Each morning, computes projected-vs-actual errors for the previous day's published
+   projections and posts one recap message with the miss per stat and the season-to-date
+   mean absolute error per player.
+4. Stores everything in one SQLite file that persists between runs on a dedicated git
+   branch (`bot-data`), and guarantees a post is sent at most once.
+
+There is no long-running process and no server. Merging to `main` is the deploy, because
+the scheduled workflows run from `main`.
+
+### PRD coverage
+
+| PRD item | Covered by |
+| --- | --- |
+| FR1 Schedule detection | `jobs/ingest.py` (daily season-schedule refresh), `jobs/pregame.py` (finds tracked-player games in the posting window) |
+| FR2 Pre-game projection | `jobs/pregame.py`, `projection/`, `messages.py`, `discord/publisher.py`, `.github/workflows/pregame.yml` |
+| FR3 Player status handling | `providers/base.py` `StatusProvider`, `jobs/pregame.py` (fresh status fetch right before posting), `messages.py` (out notice, flag) |
+| FR4 Next-day eval | `jobs/evaluate.py`, `messages.py`, `.github/workflows/morning.yml` |
+| FR5 Persistence | `storage/` (SQLite schema in section 3), `ops/state_branch.py` |
+| Projection method v1 | `projection/baseline.py`, behind `projection/base.py` `ProjectionModel` |
+| Success metrics (MAE) | `projection_results` table, `jobs/evaluate.py` `season_error_summary` |
+| Data provider swappable | `providers/base.py` `StatsProvider` and `StatusProvider` protocols |
+| Never sent twice | `posts` table with `post_key` primary key, claim-then-send flow (section 2.4) |
+| Secrets in Actions only | `DISCORD_WEBHOOK_URL` read from the environment, set from a GitHub Actions secret |
+| Zero cost | GitHub Actions, SQLite, Discord webhook, free data sources only |
+
+### Decisions made in this design (where the PRD offered a choice)
+
+- **Storage:** SQLite, persisted on a `bot-data` git branch as a single force-pushed
+  commit (section 3.1). Hosted Postgres is not used for the MVP. The store sits behind a
+  `Store` protocol so Postgres can be swapped in later without touching jobs.
+- **Delivery:** Discord webhook (not a bot token). One channel, no extra package, and a
+  webhook cannot read or act on the server.
+- **Automatic feature-to-main merge** (open item in docs/factory/design.md): a `ship.yml`
+  workflow that merges a labeled `feature/*` pull request into `main` after the CI
+  workflow passes on it (section 2.6).
+
+Jordan's decisions on the questions this design raised (injury source, posting window,
+at-most-once, repository visibility, and others) are listed in section 7.2.
+
+---
+
+## 2. Architecture
+
+### 2.1 Repository layout
+
+```
+pyproject.toml                  package metadata, dependencies, ruff/mypy/pytest/coverage config
+config/bot.toml                 tracked players, posting window, model choice, baseline weights
+nba_bot/
+  __init__.py
+  __main__.py                   calls cli.main()
+  cli.py                        argparse commands, builds dependencies, exit codes
+  config.py                     loads config/bot.toml and environment variables into BotConfig
+  domain.py                     frozen dataclasses and enums shared by all modules
+  clock.py                      Clock protocol, SystemClock, FixedClock (for tests)
+  seasons.py                    season string and NBA-date helpers (America/New_York)
+  providers/
+    __init__.py
+    base.py                     StatsProvider and StatusProvider protocols, ProviderError
+    retry.py                    retry with exponential backoff, request spacing
+    nba_api_provider.py         NbaApiStatsProvider: fetch (raw dicts) + pure parse functions
+    espn_status_provider.py     EspnStatusProvider (ESPN public injuries JSON, decision D1)
+  storage/
+    __init__.py
+    base.py                     Store protocol, record dataclasses
+    migrations.py               ordered schema migrations, PRAGMA user_version
+    sqlite_store.py             SqliteStore implements Store
+  projection/
+    __init__.py
+    base.py                     ProjectionModel protocol, ProjectionInputs, InsufficientDataError
+    features.py                 build_inputs(): reads the Store, produces ProjectionInputs
+    baseline.py                 BaselineModel (v1 statistical baseline)
+    registry.py                 get_model(name, config)
+  jobs/
+    __init__.py
+    ingest.py                   run_ingest()
+    pregame.py                  plan_pregame()
+    evaluate.py                 compute_results(), plan_eval(), season_error_summary()
+    send.py                     send_claimed()
+  messages.py                   pure formatters for pregame, out, and eval messages
+  discord/
+    __init__.py
+    publisher.py                Publisher protocol, DiscordWebhookPublisher, ConsolePublisher
+  ops/
+    __init__.py
+    state_branch.py             pull_state(), push_state() for the bot-data branch
+tests/
+  conftest.py                   blocks all network sockets; shared fixtures
+  unit/                         builder-owned
+  integration/                  validator-owned
+  functional/                   validator-owned
+  e2e/                          validator-owned
+  fixtures/                     saved sample data (section 6.2)
+.github/workflows/
+  ci.yml                        the four CI gates, on every pull request
+  ship.yml                      automatic merge of a feature branch into main
+  pregame.yml                   every 30 minutes during game hours
+  morning.yml                   daily ingest and eval
+  probe.yml                     workflow_dispatch only; runs `probe` against the real sources
+docs/ops/github-settings.md     one-time repository settings Jordan applies by hand
+```
+
+Python version: **3.12** (local and in Actions).
+
+### 2.2 Module responsibilities and call graph
+
+```
+cli.main
+  -> config.load_config
+  -> build_deps (store, providers, publisher, clock, model)
+  -> ops.state_branch.pull_state / push_state     (state pull | state push)
+  -> jobs.ingest.run_ingest                        (ingest)
+  -> jobs.pregame.plan_pregame                     (pregame)
+       -> jobs.ingest.run_ingest (freshness guard, max_age 24h)
+       -> StatusProvider.get_statuses              (fresh, never cached)
+       -> projection.features.build_inputs -> Store
+       -> ProjectionModel.project
+       -> messages.format_pregame / format_out
+       -> Store.save_projection, Store.claim_post
+  -> jobs.evaluate.plan_eval                       (eval)
+       -> jobs.evaluate.compute_results -> Store
+       -> jobs.evaluate.season_error_summary -> Store
+       -> messages.format_eval
+       -> Store.claim_post
+  -> jobs.send.send_claimed                        (send)
+       -> Publisher.send
+       -> Store.mark_sent / mark_failed
+```
+
+Rules that keep the project rules enforceable:
+
+- Only `providers/` imports `nba_api` or calls any NBA or injury data source. Jobs receive
+  providers as arguments typed by the protocols in `providers/base.py`.
+- Only `discord/publisher.py` talks to Discord. Jobs other than `send.py` never send.
+- Only `projection/registry.py` names concrete models. Jobs receive a `ProjectionModel`.
+- Only `storage/sqlite_store.py` contains SQL. Everything else uses the `Store` protocol.
+- `messages.py` is pure (no I/O), so formats are tested without fakes.
+- All "now" comes from a `Clock` passed in; nothing calls `datetime.now()` directly
+  except `SystemClock`.
+
+### 2.3 Scheduled runs
+
+**Pregame run** (`pregame.yml`, cron `5,35 14-23 * * *` and `5,35 0-3 * * *` UTC, which
+covers posting for tip-offs from about 12:00 PM to 10:30 PM Eastern in both standard and
+daylight time):
+
+1. `state pull` restores the SQLite file from `bot-data`.
+2. `pregame --run-id <id>`:
+   - abandons claims left by earlier runs (they are never sent; see 2.4);
+   - runs ingest if the last successful ingest is older than 24 hours;
+   - finds games whose `tipoff_utc` is between now + `window_min` and now + `window_max`
+     (defaults 45 and 75 minutes) and whose status is `scheduled`;
+   - for each tracked player on either team in such a game, skips the player if
+     `pregame:{game_id}:{player_id}` already exists in `posts`; otherwise fetches a fresh
+     status, then either formats an out notice (status `OUT`) or builds inputs, projects,
+     saves the projection, and formats a pregame message with a flag when needed;
+   - inserts each message into `posts` with status `claimed` and this run's id.
+3. `state push` persists the claims. If this push fails, the workflow stops before
+   sending.
+4. `send --run-id <id>` sends only this run's `claimed` posts and marks each `sent` (with
+   the Discord message id) or `failed`.
+5. `state push` (runs even if step 4 failed) persists the sent and failed marks.
+
+**Morning run** (`morning.yml`, cron `0 14 * * *` first attempt and `0 17 * * *` final
+attempt, UTC):
+
+1. `state pull`.
+2. `ingest --force` refreshes schedule, players, game logs, and team stats.
+3. `eval --run-id <id> [--final]` for the previous NBA date (America/New_York):
+   - computes `projection_results` for every published projection that has no result yet
+     and whose game is final (this also backfills earlier days);
+   - if `eval:{date}` already exists in `posts`, does nothing;
+   - if there were no sent pregame projections that date, does nothing;
+   - if any game from that date is not final yet and this is not the final attempt, does
+     nothing (the 17:00 run tries again);
+   - otherwise claims one eval message.
+4. `state push`, `send --run-id <id>`, `state push` (always), as in the pregame run.
+5. Uploads the SQLite file as a workflow artifact (14-day retention) as a backup.
+
+Both workflows share the concurrency group `bot-state` with `cancel-in-progress: false`,
+so no two runs ever touch the state at the same time. Both also accept
+`workflow_dispatch` with a `dry_run` boolean input: on a dry run the `send` step uses
+`--dry-run` (prints messages instead of posting) and both `state push` steps are skipped.
+
+### 2.4 Never sending a post twice
+
+The guarantee is **at most once**. A post can be lost in a crash; it can never be
+duplicated.
+
+1. Every message has a deterministic `post_key`: `pregame:{game_id}:{player_id}` (both the
+   projection and the out notice use this key, so a player gets one pre-game message per
+   game) and `eval:{YYYY-MM-DD}`.
+2. `posts.post_key` is the primary key. `Store.claim_post` uses `INSERT ... ON CONFLICT DO
+   NOTHING` and returns `False` if the key exists in any status.
+3. Claims are pushed to `bot-data` before anything is sent. If the push fails, nothing is
+   sent.
+4. `send` only sends posts whose `run_id` equals the current run's id. A claim from any
+   other run is marked `abandoned` at the start of the next plan step and is never sent.
+   This closes the gap where a message was delivered but the `sent` mark failed to
+   persist.
+5. A failed send is marked `failed` and never retried automatically. The only retry
+   inside `send` is on HTTP 429 (Discord rate limit), where the message was definitely not
+   accepted.
+6. The `bot-state` concurrency group serializes runs, and `push_state` uses
+   `--force-with-lease` against the commit it pulled, so a concurrent writer causes a
+   failed push (and therefore no send) instead of a lost claim.
+
+### 2.5 Persistence between runs (`ops/state_branch.py`)
+
+- The SQLite file lives at `state/nba_bot.sqlite3` in the runner. `state/` is in
+  `.gitignore` on `main`.
+- `pull_state` runs `git fetch origin bot-data` and writes the file out of the fetched
+  commit with `git show`. If the branch does not exist yet, it leaves no file and the
+  store creates an empty database (first run bootstraps itself). It writes
+  `state/meta.json` with the pulled commit sha and the file's sha256.
+- `push_state` does nothing if the file's sha256 is unchanged. Otherwise it builds a
+  parentless commit with git plumbing (`hash-object -w`, `mktree`, `commit-tree`) and runs
+  `git push --force-with-lease=refs/heads/bot-data:<pulled sha> origin <commit>:refs/heads/bot-data`.
+  The branch always holds exactly one commit, so the repository does not grow with every
+  run. Author and committer are set through `GIT_AUTHOR_*` / `GIT_COMMITTER_*` environment
+  variables (`nba-bot`, `nba-bot@users.noreply.github.com`).
+- Workflows grant `permissions: contents: write` so `GITHUB_TOKEN` can push to `bot-data`.
+  Pushes made with `GITHUB_TOKEN` do not trigger other workflows.
+
+### 2.6 CI gates and the deploy path
+
+**`ci.yml`** runs on `pull_request` (any base branch) and `workflow_dispatch`. One job
+named `ci`, Python 3.12, pip cache, `pip install -e ".[dev]"`, then:
+
+1. `ruff check .` and `ruff format --check .`
+2. `mypy`
+3. `pytest` (all of tests/, including e2e)
+4. coverage: `pytest --cov=nba_bot --cov-branch --cov-fail-under=80` (steps 3 and 4 are one
+   command; the job fails if either fails)
+
+**`ship.yml`** (automatic merge of a finished feature into `main`):
+
+- Trigger: `workflow_run` for workflow `CI`, type `completed`.
+- Proceeds only if the run concluded `success`, came from a `pull_request` event, its head
+  branch matches `feature/*`, the pull request's base is `main`, and the pull request has
+  the label `ship`.
+- Runs `gh pr merge <number> --merge --match-head-commit <tested sha>`, so only the exact
+  commit CI tested is merged.
+- `permissions: contents: write, pull-requests: write`.
+
+Deploy flow per feature: after the last ticket merges and the validator's end-to-end run
+passes on the feature branch, the orchestrator opens a pull request `feature/<name>` into
+`main` and adds the `ship` label. CI runs on it; `ship.yml` merges it on success.
+
+The first feature (the scaffold) is merged into `main` by hand after Jordan's approval,
+because `ship.yml` only runs once it exists on `main`.
+
+`docs/ops/github-settings.md` lists the one-time settings Jordan applies: create the `ship`
+label, add the `DISCORD_WEBHOOK_URL` secret, set Actions workflow permissions to allow
+`GITHUB_TOKEN` to create and approve pull requests, and a branch ruleset on `main` that
+requires a pull request, requires the `ci` status check to pass, blocks force pushes, and
+blocks deletion. The repository is public (decision D7), so rulesets are available on
+GitHub Free. The ruleset is a required setting, not optional; Jordan applies it right
+after feature 1 merges (the `ci` check must exist before it can be required). The
+`bot-data` branch is excluded from the ruleset so `GITHUB_TOKEN` can force-push it.
+
+---
+
+## 3. Data model
+
+### 3.1 Where data lives
+
+| Data | Location | Durable? |
+| --- | --- | --- |
+| All tables below | `state/nba_bot.sqlite3` on the runner, persisted as the single file in the `bot-data` branch | Yes |
+| Daily backup | `morning.yml` artifact `nba-bot-db-<date>`, 14-day retention | Yes, 14 days |
+| Tracked players, weights, window | `config/bot.toml` on `main` | Yes (code) |
+| Discord webhook URL | GitHub Actions secret `DISCORD_WEBHOOK_URL` | Never in the repo or the database |
+
+All timestamps are stored as UTC ISO 8601 strings (`2026-11-28T00:30:00+00:00`). All NBA
+dates (`game_date`) are calendar dates in America/New_York, stored as `YYYY-MM-DD`.
+Seasons are stored as `"2026-27"`. Schema version is tracked with `PRAGMA user_version`;
+`storage/migrations.py` holds an ordered list of SQL migrations applied on open.
+
+### 3.2 Tables
+
+**`teams`**
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| team_id | INTEGER PK | NBA team id |
+| abbr | TEXT NOT NULL | e.g. `DEN` |
+| name | TEXT NOT NULL | e.g. `Denver Nuggets` |
+
+**`players`** (league-wide, refreshed daily)
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| player_id | INTEGER PK | NBA person id |
+| full_name | TEXT NOT NULL | with diacritics as provided |
+| team_id | INTEGER NULL | current team; NULL for free agents |
+| updated_at | TEXT NOT NULL | UTC |
+
+**`games`** (full season schedule)
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| game_id | TEXT PK | NBA game id, e.g. `0022600301` |
+| season | TEXT NOT NULL | |
+| game_date | TEXT NOT NULL | Eastern date |
+| tipoff_utc | TEXT NOT NULL | |
+| home_team_id | INTEGER NOT NULL | |
+| away_team_id | INTEGER NOT NULL | |
+| status | TEXT NOT NULL | `scheduled`, `in_progress`, `final`, `postponed` |
+| updated_at | TEXT NOT NULL | |
+
+Index: `(tipoff_utc)`, `(game_date)`.
+
+**`player_game_logs`** (league-wide; extra columns stored for future modeling and v1.1)
+
+| Field | Type |
+| --- | --- |
+| game_id | TEXT NOT NULL |
+| player_id | INTEGER NOT NULL |
+| team_id | INTEGER NOT NULL |
+| opponent_team_id | INTEGER NOT NULL |
+| season | TEXT NOT NULL |
+| game_date | TEXT NOT NULL |
+| is_home | INTEGER NOT NULL (0/1) |
+| minutes | REAL NOT NULL |
+| pts, reb, ast, oreb, dreb, fgm, fga, fg3m, fg3a, ftm, fta, stl, blk, tov, pf, plus_minus | INTEGER NOT NULL |
+
+Primary key `(game_id, player_id)`. Index `(player_id, game_date)`.
+
+**`team_stats`** (one snapshot per team per ingest date, so any projection can be
+reproduced and backtested later)
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| season | TEXT NOT NULL | |
+| team_id | INTEGER NOT NULL | |
+| as_of_date | TEXT NOT NULL | Eastern date of the ingest |
+| games_played | INTEGER NOT NULL | |
+| pace | REAL NOT NULL | possessions per 48 |
+| def_rating | REAL NOT NULL | points allowed per 100 possessions |
+| opp_pts_per100 | REAL NOT NULL | |
+| opp_reb_per100 | REAL NOT NULL | |
+| opp_ast_per100 | REAL NOT NULL | |
+
+Primary key `(season, team_id, as_of_date)`.
+
+**`player_status_snapshots`** (every status fetched before a post)
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| id | INTEGER PK AUTOINCREMENT | |
+| player_id | INTEGER NOT NULL | |
+| game_id | TEXT NOT NULL | |
+| level | TEXT NOT NULL | `available`, `probable`, `questionable`, `doubtful`, `out`, `unknown` |
+| detail | TEXT NULL | e.g. "Left ankle sprain" |
+| source | TEXT NOT NULL | e.g. `espn` |
+| fetched_at | TEXT NOT NULL | |
+
+**`projections`**
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| projection_id | INTEGER PK AUTOINCREMENT | |
+| game_id | TEXT NOT NULL | |
+| player_id | INTEGER NOT NULL | |
+| model_name | TEXT NOT NULL | `baseline` |
+| model_version | TEXT NOT NULL | e.g. `1.0.0`; bump when weights or formula change |
+| pts, reb, ast | REAL NOT NULL | |
+| expected_minutes | REAL NOT NULL | |
+| details_json | TEXT NOT NULL | the model's intermediate values (rates, factors, window sizes) |
+| created_at | TEXT NOT NULL | |
+
+Unique `(game_id, player_id, model_name)`. Keyed by model so a future ML model can store
+projections for the same games and be compared in evals.
+
+**`projection_results`**
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| projection_id | INTEGER PK, FK projections | |
+| did_play | INTEGER NOT NULL (0/1) | 0 if the game is final and the player has no log row |
+| actual_minutes | REAL NULL | NULL when did_play = 0 |
+| actual_pts, actual_reb, actual_ast | INTEGER NULL | |
+| err_pts, err_reb, err_ast | REAL NULL | signed: actual minus projected |
+| evaluated_at | TEXT NOT NULL | |
+
+**`posts`**
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| post_key | TEXT PK | `pregame:{game_id}:{player_id}` or `eval:{YYYY-MM-DD}` |
+| kind | TEXT NOT NULL | `pregame`, `out`, `eval` |
+| game_id | TEXT NULL | |
+| player_id | INTEGER NULL | |
+| eval_date | TEXT NULL | |
+| projection_id | INTEGER NULL | set for `pregame` |
+| content | TEXT NOT NULL | exact message text |
+| status | TEXT NOT NULL | `claimed`, `sent`, `failed`, `abandoned` |
+| run_id | TEXT NOT NULL | `${github.run_id}-${github.run_attempt}` |
+| claimed_at | TEXT NOT NULL | |
+| sent_at | TEXT NULL | |
+| discord_message_id | TEXT NULL | |
+| error | TEXT NULL | failure reason; never contains the webhook URL |
+
+**`fetch_log`**
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| resource | TEXT PK | `schedule:{season}`, `game_logs:{season}`, `team_stats:{season}`, `players:{season}` |
+| fetched_at | TEXT NOT NULL | last successful fetch |
+
+### 3.3 Config file (`config/bot.toml`)
+
+```toml
+league_timezone = "America/New_York"   # NBA dates and season boundaries
+display_timezone = "America/New_York"  # tip-off times in messages, Eastern (decision D6)
+season_type = "Regular Season"         # regular season only (decision D9)
+
+[posting]                              # 45 to 75 minutes with the 30-minute cron (decision D4)
+window_min_minutes = 45
+window_max_minutes = 75
+
+[model]
+published = "baseline"
+
+[baseline]
+version = "1.0.0"
+window_weights = { last5 = 0.5, last15 = 0.3, season = 0.2 }
+back_to_back_minutes_factor = 0.96
+defense_shrink = 0.5      # 0 ignores opponent defense, 1 applies it fully
+pace_shrink = 1.0
+
+[[players]]
+id = 1629029
+name = "Luka Dončić"
+status_names = ["Luka Doncic", "Luka Dončić"]   # names used to match the status source
+# ... one [[players]] table per tracked player: Wembanyama 1641705, Tatum 1628369,
+# Antetokounmpo 203507, Gilgeous-Alexander 1628983, Jokić 203999
+```
+
+Player ids are verified against the saved `commonallplayers` fixture in feature 3. Team
+membership is never configured; it is read from the `players` table, because the PRD's
+team list can go stale with trades.
+
+Environment variables: `DISCORD_WEBHOOK_URL` (required for `send` unless `--dry-run`),
+`BOT_DB_PATH` (default `state/nba_bot.sqlite3`), `BOT_CONFIG_PATH` (default
+`config/bot.toml`), `BOT_STATE_BRANCH` (default `bot-data`).
+
+---
+
+## 4. Interfaces
+
+All signatures below are module boundaries. Internal helpers are the builder's choice.
+Every function carries full type hints (mypy strict).
+
+### 4.1 Domain types (`nba_bot/domain.py`)
+
+```python
+class GameStatus(StrEnum):
+    SCHEDULED = "scheduled"; IN_PROGRESS = "in_progress"; FINAL = "final"; POSTPONED = "postponed"
+
+class StatusLevel(StrEnum):
+    AVAILABLE = "available"; PROBABLE = "probable"; QUESTIONABLE = "questionable"
+    DOUBTFUL = "doubtful"; OUT = "out"; UNKNOWN = "unknown"
+
+class PostKind(StrEnum):
+    PREGAME = "pregame"; OUT = "out"; EVAL = "eval"
+
+class PostStatus(StrEnum):
+    CLAIMED = "claimed"; SENT = "sent"; FAILED = "failed"; ABANDONED = "abandoned"
+
+@dataclass(frozen=True)
+class Team: team_id: int; abbr: str; name: str
+
+@dataclass(frozen=True)
+class PlayerInfo: player_id: int; full_name: str; team_id: int | None
+
+@dataclass(frozen=True)
+class ScheduledGame:
+    game_id: str; season: str; game_date: date; tipoff_utc: datetime
+    home_team_id: int; away_team_id: int; status: GameStatus
+
+@dataclass(frozen=True)
+class PlayerGameLog:
+    game_id: str; player_id: int; team_id: int; opponent_team_id: int; season: str
+    game_date: date; is_home: bool; minutes: float
+    pts: int; reb: int; ast: int; oreb: int; dreb: int; fgm: int; fga: int; fg3m: int
+    fg3a: int; ftm: int; fta: int; stl: int; blk: int; tov: int; pf: int; plus_minus: int
+
+@dataclass(frozen=True)
+class TeamSeasonStats:
+    team_id: int; season: str; games_played: int; pace: float; def_rating: float
+    opp_pts_per100: float; opp_reb_per100: float; opp_ast_per100: float
+
+@dataclass(frozen=True)
+class PlayerStatus:
+    player_id: int; level: StatusLevel; detail: str | None; source: str; fetched_at: datetime
+
+@dataclass(frozen=True)
+class StatLine: pts: float; reb: float; ast: float
+```
+
+### 4.2 Clock and seasons
+
+```python
+# nba_bot/clock.py
+class Clock(Protocol):
+    def now(self) -> datetime: ...            # timezone-aware UTC
+class SystemClock: ...
+class FixedClock:
+    def __init__(self, now: datetime) -> None: ...
+    def advance(self, delta: timedelta) -> None: ...
+
+# nba_bot/seasons.py
+def nba_date(moment: datetime, league_tz: ZoneInfo) -> date: ...
+def season_for(day: date) -> str: ...          # Oct-Dec of 2026 and Jan-Sep of 2027 -> "2026-27"
+```
+
+### 4.3 Data providers (`nba_bot/providers/base.py`)
+
+```python
+class ProviderError(Exception): ...            # raised after retries are exhausted
+
+class StatsProvider(Protocol):
+    def get_season_schedule(self, season: str) -> list[ScheduledGame]: ...
+    def get_teams(self) -> list[Team]: ...
+    def get_players(self, season: str) -> list[PlayerInfo]: ...
+    def get_player_game_logs(self, season: str, season_type: str) -> list[PlayerGameLog]: ...
+    def get_team_stats(self, season: str, season_type: str) -> list[TeamSeasonStats]: ...
+
+class StatusProvider(Protocol):
+    def get_statuses(self, players: Sequence[TrackedPlayer], game_date: date) -> dict[int, PlayerStatus]: ...
+    # Must return an entry for every requested player. A player missing from the source's
+    # injury list is AVAILABLE. If the source cannot be reached, every entry is UNKNOWN
+    # (it does not raise), so a status outage never blocks posting.
+```
+
+`TrackedPlayer` is defined in `config.py` (`id: int`, `name: str`, `status_names: tuple[str, ...]`).
+
+**`NbaApiStatsProvider`** (`providers/nba_api_provider.py`) is the only module that
+imports `nba_api`. Each method is split into a fetch step that returns the raw response
+dict (via `get_dict()`, never pandas) and a pure `parse_*` function, so parsing is tested
+against saved raw JSON:
+
+```python
+class NbaApiStatsProvider:
+    def __init__(self, timeout_s: float = 30.0, min_interval_s: float = 0.7,
+                 retry: RetryPolicy = RetryPolicy(), sleep: Callable[[float], None] = time.sleep) -> None: ...
+
+def parse_schedule(raw: Mapping[str, Any], season: str) -> list[ScheduledGame]: ...
+def parse_teams(raw: Sequence[Mapping[str, Any]]) -> list[Team]: ...
+def parse_players(raw: Mapping[str, Any]) -> list[PlayerInfo]: ...
+def parse_player_game_logs(raw: Mapping[str, Any], season: str, teams_by_abbr: Mapping[str, int]) -> list[PlayerGameLog]: ...
+def parse_team_stats(advanced_raw: Mapping[str, Any], opponent_raw: Mapping[str, Any], season: str) -> list[TeamSeasonStats]: ...
+```
+
+Recommended nba_api sources (confirmed when fixtures are captured in feature 3):
+`ScheduleLeagueV2` (full season, UTC tip times, game status), `nba_api.stats.static.teams`
+(teams, no network), `CommonAllPlayers(is_only_current_season=1)` (current team per player),
+`LeagueGameLog(player_or_team_abbreviation="P")` (all player game logs for the season in
+one call; opponent from `MATCHUP`), `LeagueDashTeamStats` with `measure_type="Advanced"`
+(pace, defensive rating) and `measure_type="Opponent"`, `per_mode="Per100Possessions"`
+(opponent points, rebounds, assists per 100). Each ingest is five network calls.
+
+**Retry** (`providers/retry.py`):
+
+```python
+@dataclass(frozen=True)
+class RetryPolicy: attempts: int = 4; base_delay_s: float = 2.0; max_delay_s: float = 30.0
+
+def with_retries(fn: Callable[[], T], policy: RetryPolicy, sleep: Callable[[float], None],
+                 retry_on: tuple[type[BaseException], ...]) -> T: ...
+```
+
+Exponential backoff (`base * 2**n`, capped). After the last attempt it raises
+`ProviderError`.
+
+**`EspnStatusProvider`** (`providers/espn_status_provider.py`), approved by Jordan
+(decision D1) as the MVP status source: uses
+`requests` to fetch the public ESPN NBA injuries JSON once per call, matches players by
+`status_names` after Unicode normalization (strip accents, casefold), and maps the
+source's status text to `StatusLevel` with a table kept in the module (`Out` -> OUT,
+`Doubtful` -> DOUBTFUL, `Questionable` and `Day-To-Day` -> QUESTIONABLE,
+`Probable` -> PROBABLE, anything else -> UNKNOWN). The mapping is confirmed against the
+saved fixture.
+
+### 4.4 Storage (`nba_bot/storage/base.py`)
+
+```python
+@dataclass(frozen=True)
+class PostRecord:
+    post_key: str; kind: PostKind; content: str; status: PostStatus; run_id: str
+    claimed_at: datetime; game_id: str | None = None; player_id: int | None = None
+    eval_date: date | None = None; projection_id: int | None = None
+    sent_at: datetime | None = None; discord_message_id: str | None = None; error: str | None = None
+
+@dataclass(frozen=True)
+class StoredProjection:
+    projection_id: int; projection: Projection; created_at: datetime
+
+@dataclass(frozen=True)
+class ProjectionResult:
+    projection_id: int; did_play: bool; actual: StatLine | None; actual_minutes: float | None
+    error: StatLine | None; evaluated_at: datetime     # error = actual - projected
+
+class Store(Protocol):
+    # reference data
+    def upsert_teams(self, teams: Sequence[Team]) -> None: ...
+    def get_team(self, team_id: int) -> Team | None: ...
+    def upsert_players(self, players: Sequence[PlayerInfo], at: datetime) -> None: ...
+    def get_player(self, player_id: int) -> PlayerInfo | None: ...
+    # schedule
+    def upsert_games(self, games: Sequence[ScheduledGame], at: datetime) -> None: ...
+    def get_game(self, game_id: str) -> ScheduledGame | None: ...
+    def games_tipping_between(self, start_utc: datetime, end_utc: datetime) -> list[ScheduledGame]: ...
+    def games_on(self, game_date: date) -> list[ScheduledGame]: ...
+    def team_played_on(self, team_id: int, game_date: date) -> bool: ...
+    # game logs and team stats
+    def upsert_player_game_logs(self, logs: Sequence[PlayerGameLog]) -> None: ...
+    def player_logs_before(self, player_id: int, season: str, before: date) -> list[PlayerGameLog]: ...  # newest first
+    def get_game_log(self, game_id: str, player_id: int) -> PlayerGameLog | None: ...
+    def save_team_stats(self, stats: Sequence[TeamSeasonStats], as_of: date) -> None: ...
+    def team_stats_as_of(self, season: str, on_or_before: date) -> dict[int, TeamSeasonStats]: ...  # latest snapshot per team
+    # freshness
+    def last_fetched(self, resource: str) -> datetime | None: ...
+    def mark_fetched(self, resource: str, at: datetime) -> None: ...
+    # status, projections, results
+    def record_status(self, game_id: str, status: PlayerStatus) -> None: ...
+    def save_projection(self, projection: Projection, at: datetime) -> int: ...  # returns projection_id
+    def get_projection(self, projection_id: int) -> StoredProjection | None: ...
+    def projections_missing_results(self, model_name: str) -> list[StoredProjection]: ...
+    def save_result(self, result: ProjectionResult) -> None: ...
+    def season_results(self, season: str, model_name: str, player_id: int, through: date) -> list[ProjectionResult]: ...
+    # posts
+    def get_post(self, post_key: str) -> PostRecord | None: ...
+    def claim_post(self, post: PostRecord) -> bool: ...           # False if post_key exists
+    def claimed_posts(self, run_id: str) -> list[PostRecord]: ...  # oldest first
+    def abandon_stale_claims(self, current_run_id: str) -> int: ...
+    def mark_sent(self, post_key: str, message_id: str, at: datetime) -> None: ...
+    def mark_failed(self, post_key: str, error: str, at: datetime) -> None: ...
+    def sent_pregame_posts_on(self, game_date: date) -> list[PostRecord]: ...
+
+class SqliteStore:  # implements Store
+    def __init__(self, path: Path | str) -> None: ...   # ":memory:" allowed; runs migrations
+    def close(self) -> None: ...
+```
+
+`season_results` only includes projections whose pregame post was `sent`, so the published
+error averages match what users saw.
+
+### 4.5 Projection (`nba_bot/projection/`)
+
+```python
+# base.py
+@dataclass(frozen=True)
+class LeagueAverages:
+    pace: float; opp_pts_per100: float; opp_reb_per100: float; opp_ast_per100: float
+
+@dataclass(frozen=True)
+class ProjectionInputs:
+    player_id: int; game: ScheduledGame; team_id: int; opponent_team_id: int
+    prior_logs: tuple[PlayerGameLog, ...]        # same season, before game_date, minutes > 0, newest first
+    team_stats: TeamSeasonStats | None
+    opponent_stats: TeamSeasonStats | None
+    league_averages: LeagueAverages | None
+    is_back_to_back: bool                        # team played on game_date - 1 day
+
+@dataclass(frozen=True)
+class Projection:
+    player_id: int; game_id: str; model_name: str; model_version: str
+    stats: StatLine; expected_minutes: float; details: Mapping[str, float]
+
+class InsufficientDataError(Exception): ...
+
+class ProjectionModel(Protocol):
+    name: str
+    version: str
+    def project(self, inputs: ProjectionInputs) -> Projection: ...   # pure, no I/O
+
+# features.py
+def build_inputs(store: Store, player_id: int, team_id: int, game: ScheduledGame) -> ProjectionInputs: ...
+
+# registry.py
+def get_model(name: str, config: BotConfig) -> ProjectionModel: ...  # unknown name -> ValueError
+```
+
+A future ML model implements `ProjectionModel`, registers a new name in `registry.py`, and
+stores its rows under its own `model_name`. Nothing in `jobs/` changes.
+
+**Baseline formula** (`baseline.py`, `BaselineModel(weights, b2b_factor, defense_shrink, pace_shrink, version)`):
+
+Let `L` = `inputs.prior_logs`. If `L` is empty, raise `InsufficientDataError`.
+
+1. Windows: `W5` = first 5 of `L`, `W15` = first 15, `WS` = all of `L` (a window with
+   fewer games than its size uses what exists).
+2. Per-minute rate per stat `s` and window `W`: `rate_W(s) = sum(s in W) / sum(minutes in W)`.
+   Weighted rate: `rate(s) = 0.5*rate_W5(s) + 0.3*rate_W15(s) + 0.2*rate_WS(s)`.
+3. Expected minutes: `m = 0.5*mean_min(W5) + 0.3*mean_min(W15) + 0.2*mean_min(WS)`; if
+   `is_back_to_back`, `m *= 0.96`.
+4. Pace factor: `game_pace = (team.pace + opp.pace) / 2`; `pace_raw = game_pace / team.pace`
+   (the player's rates already reflect his own team's pace).
+5. Defense factor per stat: `def_raw(s) = opp.opp_s_per100 / league.opp_s_per100`.
+6. Shrink: `f = 1 + k*(raw - 1)` with `k = pace_shrink` or `defense_shrink`.
+7. `projected(s) = rate(s) * m * pace_f * def_f(s)`, rounded to one decimal for display only
+   (stored unrounded).
+8. If `team_stats`, `opponent_stats`, or `league_averages` is missing, the affected
+   factors are 1.0 and `details` records `"context_missing": 1.0`.
+
+`details` holds `rate_*`, `expected_minutes`, `pace_factor`, `def_factor_pts/reb/ast`,
+and `games_used`. League averages are the mean of the 30 teams' values from the same
+snapshot. All numbers above come from `config/bot.toml`; changing them bumps
+`baseline.version`.
+
+### 4.6 Jobs
+
+```python
+# jobs/ingest.py
+@dataclass(frozen=True)
+class IngestSummary: skipped: bool; games: int; players: int; logs: int; team_stats: int
+
+def run_ingest(store: Store, provider: StatsProvider, clock: Clock, config: BotConfig,
+               max_age: timedelta | None) -> IngestSummary: ...
+# max_age None forces a refresh. Otherwise skips if every resource in fetch_log is newer
+# than max_age. On ProviderError for one resource, keeps the stored data, does not update
+# its fetch_log entry, and re-raises after the other resources are attempted.
+
+# jobs/pregame.py
+def plan_pregame(store: Store, stats_provider: StatsProvider, status_provider: StatusProvider,
+                 model: ProjectionModel, clock: Clock, config: BotConfig, run_id: str) -> list[str]: ...
+# returns the post_keys claimed by this run. Flag rule: PROBABLE, QUESTIONABLE, DOUBTFUL,
+# and UNKNOWN post the projection with the status shown as a flag (decisions D2, D3); OUT
+# posts the out notice and saves no projection. InsufficientDataError: no post, logged
+# warning (decision D8). If ingest fails but stored data exists, planning continues with
+# stored data. A status change after the post sends nothing further (decision D10).
+
+# jobs/evaluate.py
+@dataclass(frozen=True)
+class ErrorSummary: games: int; mae: StatLine     # mean absolute error, games with did_play only
+
+def compute_results(store: Store, clock: Clock, model_name: str) -> int: ...  # results written
+def season_error_summary(store: Store, season: str, model_name: str, player_id: int, through: date) -> ErrorSummary: ...
+def plan_eval(store: Store, clock: Clock, config: BotConfig, run_id: str, final_attempt: bool) -> str | None: ...
+# returns the claimed post_key or None (already posted, nothing to evaluate, or waiting for games)
+
+# jobs/send.py
+@dataclass(frozen=True)
+class SendSummary: sent: int; failed: int
+
+def send_claimed(store: Store, publisher: Publisher, clock: Clock, run_id: str) -> SendSummary: ...
+```
+
+### 4.7 Messages (`nba_bot/messages.py`)
+
+```python
+@dataclass(frozen=True)
+class Matchup:
+    player: PlayerInfo; team: Team; opponent: Team; is_home: bool; tipoff_utc: datetime
+
+@dataclass(frozen=True)
+class EvalRow:
+    player_name: str; matchup_text: str; projected: StatLine
+    actual: StatLine | None; did_play: bool; postponed: bool; season: ErrorSummary
+
+def format_pregame(m: Matchup, projection: Projection, status: PlayerStatus, tz: ZoneInfo) -> str: ...
+def format_out(m: Matchup, status: PlayerStatus, tz: ZoneInfo) -> str: ...
+def format_eval(eval_date: date, rows: Sequence[EvalRow]) -> str: ...
+```
+
+Formats (plain text with Discord markdown; no emoji; matchup is `TEAM vs OPP` at home and
+`TEAM @ OPP` away; numbers to one decimal):
+
+```
+**Nikola Jokić** (DEN vs LAL), tip-off 7:30 PM ET
+Projection: 27.4 PTS / 12.1 REB / 9.8 AST
+Status: QUESTIONABLE (Left ankle soreness)
+```
+The status line appears only for flagged levels. UNKNOWN shows `Status: not confirmed`.
+
+```
+**Jayson Tatum** (BOS @ NYK), tip-off 7:30 PM ET
+Status: OUT (Right Achilles). No projection.
+```
+
+```
+**Projection recap for Thu, Nov 27, 2026**
+**Nikola Jokić** (DEN vs LAL)
+PTS 27.4 proj, 31 actual, miss +3.6 | REB 12.1 proj, 10 actual, miss -2.1 | AST 9.8 proj, 11 actual, miss +1.2
+Season avg error (14 games): PTS 4.8 | REB 2.1 | AST 1.9
+```
+A player who did not play shows `Did not play` instead of the stat line; a postponed game
+shows `Game postponed`; on the final attempt a game with no result yet shows
+`No result yet`. Every message must be at most 2000 characters (Discord's limit); the
+formatters raise `ValueError` if exceeded, and a test checks the worst case of six players.
+
+### 4.8 Discord (`nba_bot/discord/publisher.py`)
+
+```python
+@dataclass(frozen=True)
+class SendResult: message_id: str
+
+class PublishError(Exception): ...   # message never includes the webhook URL
+
+class Publisher(Protocol):
+    def send(self, content: str) -> SendResult: ...
+
+class DiscordWebhookPublisher:
+    def __init__(self, webhook_url: str, session: requests.Session | None = None,
+                 sleep: Callable[[float], None] = time.sleep, max_rate_limit_retries: int = 3,
+                 timeout_s: float = 15.0) -> None: ...
+
+class ConsolePublisher:   # --dry-run; prints to stdout, returns "dry-run-<n>"
+    def send(self, content: str) -> SendResult: ...
+```
+
+`DiscordWebhookPublisher.send` POSTs `{"content": content, "allowed_mentions": {"parse": []}}`
+to `<webhook_url>?wait=true` and reads `id` from the JSON response. On HTTP 429 it sleeps
+for the response's `retry_after` and retries up to `max_rate_limit_retries`. Any other
+non-2xx response, timeout, or connection error raises `PublishError` immediately.
+
+### 4.9 State branch (`nba_bot/ops/state_branch.py`)
+
+```python
+@dataclass(frozen=True)
+class StateMeta: remote_sha: str | None; db_sha256: str | None
+
+def pull_state(repo_dir: Path, branch: str, db_path: Path) -> StateMeta: ...   # also writes meta.json
+def push_state(repo_dir: Path, branch: str, db_path: Path, message: str) -> bool: ...
+# returns False if unchanged; raises StatePushError if the push or lease fails
+```
+
+### 4.10 CLI (`nba_bot/cli.py`)
+
+```
+python -m nba_bot state pull
+python -m nba_bot state push --message TEXT
+python -m nba_bot ingest [--force]
+python -m nba_bot pregame --run-id ID
+python -m nba_bot eval --run-id ID [--final]
+python -m nba_bot send --run-id ID [--dry-run]
+python -m nba_bot probe [--save-dir DIR]
+```
+
+```python
+@dataclass
+class Deps:
+    config: BotConfig; store: Store; stats_provider: StatsProvider
+    status_provider: StatusProvider; clock: Clock
+    publisher_factory: Callable[[bool], Publisher]   # arg: dry_run
+
+def build_deps(config: BotConfig) -> Deps: ...
+def main(argv: Sequence[str] | None = None, deps: Deps | None = None) -> int: ...
+```
+
+Exit codes: 0 success (including "nothing to do"), 1 a job or send failure, 2 usage or
+config error (for example `send` without `DISCORD_WEBHOOK_URL` and without `--dry-run`).
+`probe` calls every provider method against the real sources, prints row counts and field
+names, and with `--save-dir` writes the raw responses; it is run by hand or with
+`workflow_dispatch`, never in tests or on a schedule. Logging uses the stdlib `logging`
+module at INFO to stdout; the webhook URL is never logged.
+
+### 4.11 Config (`nba_bot/config.py`)
+
+```python
+@dataclass(frozen=True)
+class TrackedPlayer: id: int; name: str; status_names: tuple[str, ...]
+
+@dataclass(frozen=True)
+class BaselineConfig:
+    version: str; weight_last5: float; weight_last15: float; weight_season: float
+    back_to_back_minutes_factor: float; defense_shrink: float; pace_shrink: float
+
+@dataclass(frozen=True)
+class BotConfig:
+    players: tuple[TrackedPlayer, ...]; league_tz: ZoneInfo; display_tz: ZoneInfo
+    season_type: str; window_min: timedelta; window_max: timedelta
+    published_model: str; baseline: BaselineConfig
+    db_path: Path; state_branch: str; discord_webhook_url: str | None
+
+def load_config(path: Path, env: Mapping[str, str]) -> BotConfig: ...
+# raises ConfigError on missing keys, weights not summing to 1.0, window_min >= window_max
+```
+
+---
+
+## 5. Packages
+
+### Used from the approved list
+
+| Package | Use |
+| --- | --- |
+| nba_api | Stats provider only (`providers/nba_api_provider.py`) |
+| pytest | All tests |
+| Ruff | Lint and format (CI gate 1) |
+| mypy | Type check in strict mode (CI gate 2) |
+
+### Additions approved by Jordan (2026-11-28; now on the approved list in docs/standards/python.md)
+
+| Package | Kind | Reason |
+| --- | --- | --- |
+| requests | runtime | HTTP for the Discord webhook and the status provider. It is already installed as a dependency of nba_api, so it adds no new install; listing it makes the direct use explicit. |
+| pytest-cov | dev | Required to measure coverage and fail CI below 80% (CI gate 4). |
+| types-requests | dev | Type stubs so mypy strict can check code that uses requests. |
+| setuptools | build | Build backend named in pyproject.toml so `pip install -e .` works. Standard Python packaging. |
+
+### Considered and not used
+
+- **pandas**: nba_api depends on it, but our code reads `get_dict()` responses only, so it
+  is never imported directly.
+- **discord.py**: a webhook needs only one HTTP POST.
+- **SQLAlchemy, psycopg**: stdlib `sqlite3` behind the `Store` protocol is enough for the MVP.
+- **freezegun, responses, requests-mock**: replaced by the injected `Clock`, an injected
+  `requests.Session` fake, and pure parse functions.
+
+Standard library used: `sqlite3`, `zoneinfo`, `tomllib`, `dataclasses`, `enum`,
+`argparse`, `logging`, `subprocess`, `hashlib`, `json`, `unicodedata`.
+
+Tool configuration (in `pyproject.toml`): ruff line length 100, rule sets `E, F, W, I, B,
+UP, ANN` (ANN enforces type hints on every function); mypy `strict = true`, `files =
+["nba_bot", "tests"]`, with `ignore_missing_imports` for `nba_api.*` only; pytest
+`testpaths = ["tests"]`; coverage `source = ["nba_bot"]`, `branch = true`,
+`fail_under = 80`. Dependencies are pinned to exact versions in `pyproject.toml`.
+
+---
+
+## 6. Testing approach
+
+### 6.1 Layers
+
+The network rule is enforced in code: `tests/conftest.py` has an autouse fixture that
+patches `socket.socket.connect` to raise, so any test that tries to reach the NBA API,
+ESPN, or Discord fails. (Local `git` subprocesses in state-branch tests use a file-path
+remote and are unaffected.)
+
+| Layer | Owner | Covers |
+| --- | --- | --- |
+| Unit | Builder | Pure functions and single classes: `parse_*`, `seasons`, `retry`, `BaselineModel.project` (hand-computed expected values), `messages` formatters, `load_config`, status-text mapping, `SqliteStore` methods on `:memory:`, `DiscordWebhookPublisher` with a fake session (200, 429 then 200, 500, timeout) |
+| Integration | Validator | Modules together on a temp SQLite file: `run_ingest` with a fixture-backed `StatsProvider` fills every table; `build_inputs` + `BaselineModel` from stored data; `send_claimed` with a fake publisher updates `posts`; `pull_state`/`push_state` against a temporary local bare git repository (creates the branch, no-op when unchanged, lease failure) |
+| Functional | Validator | One job at a time against a scenario with a `FixedClock`: game inside, before, and after the window; out, questionable, unknown, available; second run in the same window claims nothing; stale claim abandoned and not sent; eval waits on a non-final game unless `--final`; DNP and postponed rows; season averages |
+| End-to-end | Validator | `cli.main` with injected `Deps` (fixture providers, temp DB, recording publisher, `FixedClock`) through a two-day scenario: ingest, pregame at T-60, send, rerun at T-50 (no duplicate), morning eval (first attempt waits, final posts), rerun eval (no duplicate). Asserts the exact messages and the final `posts` table. This is the suite the validator runs on the whole feature branch before the merge to `main`. |
+
+Coverage is measured over `nba_bot/`; CI fails below 80%.
+
+### 6.2 Saved sample data (`tests/fixtures/`)
+
+| Path | Contents |
+| --- | --- |
+| `nba_api/schedule_league_v2.json` | Raw schedule response trimmed to about 2 weeks, including a postponed game and a back-to-back for a tracked player's team |
+| `nba_api/common_all_players.json` | Raw response trimmed to the 6 tracked players plus about 20 others |
+| `nba_api/league_game_log_players.json` | Raw response trimmed to about 2 weeks, all 6 tracked players plus their opponents' players, including one tracked player with fewer than 5 games |
+| `nba_api/league_dash_team_stats_advanced.json` | All 30 teams |
+| `nba_api/league_dash_team_stats_opponent_per100.json` | All 30 teams |
+| `espn/injuries_mixed.json` | Tracked players listed as Out, Questionable, Day-To-Day, Doubtful, and absent |
+| `espn/injuries_empty.json` | No tracked players listed |
+| `discord/webhook_ok.json` | A webhook `wait=true` response with a made-up message id |
+| `discord/webhook_429.json` | A rate-limit body with `retry_after` |
+| `scenarios/two_day/` | Curated, small JSON inputs for functional and e2e tests (schedule, logs, team stats, statuses per run time) and the expected message texts |
+
+Fixtures are captured once with `python -m nba_bot probe --save-dir` (by the builder of
+the provider ticket, from a local machine) and then trimmed by hand. Fixtures must not
+contain any webhook URL, token, or personal data; the reviewer checks this. If the real
+API cannot be reached when the ticket is built, the builder writes fixtures by hand from
+the documented response shape and says so in the pull request.
+
+---
+
+## 7. Risks and open questions
+
+### 7.1 Risks
+
+| Risk | Impact | Mitigation in this design |
+| --- | --- | --- |
+| stats.nba.com blocks or times out requests from GitHub Actions (cloud) IPs. This is a known, common problem with nba_api. | No fresh logs or team stats; projections stale or missing | Ingest at most once a day plus a 24h freshness guard; retries with backoff and spacing; planning continues on stored data if ingest fails; `probe` workflow run early in feature 3 to find out before building on it; everything behind `StatsProvider` so a fallback (for example the cdn.nba.com live box scores) can be added without touching jobs |
+| GitHub Actions cron runs late (often 5 to 30 minutes at busy times). With runs every 30 minutes and a 30-minute window, a run delayed more than about 20 minutes misses a game entirely. | Missed pre-game post (never a duplicate) | Cron at :05 and :35 (off the busy top of the hour); window configurable. Jordan accepted occasional misses for now (decision D4); a wider window or a 15-minute cron is a config or cron change if misses are frequent |
+| At-most-once means a crash between the claim push and the send loses that post. | Rare missed post | Logged; `abandoned` rows are visible in the DB; accepted by Jordan as the trade-off for "never sent twice" (decision D5) |
+| Status source is unofficial and may change shape or be unreachable. | Wrong or missing flag | Status outage yields UNKNOWN with a visible "not confirmed" flag rather than blocking; status fetched fresh right before each post; snapshots stored; contract tests later (testing phase 3) |
+| The repository is public (decision D7), so the code, workflow logs, and the `bot-data` database are publicly readable. | Anything sensitive committed or logged would be exposed | The webhook URL lives only in Actions secrets and is never logged or stored (section 4.10, `posts.error`); the database holds only public NBA stats and the bot's own messages; the reviewer checks fixtures for secrets. Actions minutes on standard runners are free for public repos, so the former minutes-cap risk no longer applies |
+| SQLite file corrupted or overwritten on `bot-data`. | Loss of history | Single writer (concurrency group), `--force-with-lease`, daily 14-day artifact backup |
+| A tracked player is traded or the PRD's team list is wrong. | Projection for the wrong game | Team comes from the daily `players` refresh, never from config |
+| Message limits (2000 characters). | Eval rejected by Discord | Formatter length check and a worst-case test |
+
+### 7.2 Decisions (Jordan's answers, 2026-11-28)
+
+Decision Dn answers the former open question Qn.
+
+- **D1. Injury status source.** Use ESPN's public injuries JSON (free, unofficial, fetched
+  with requests) behind `StatusProvider`, as `EspnStatusProvider` (section 4.3). nba_api
+  stays the only stats source.
+- **D2. Statuses the PRD does not name.** Probable, questionable, and doubtful all post the
+  projection with the level shown as a flag (`Status: DOUBTFUL (...)` and so on). Only OUT
+  replaces the projection with an out notice. Available posts with no status line.
+- **D3. Status fetch fails.** Post the projection with `Status: not confirmed` (level
+  UNKNOWN). Do not skip the post.
+- **D4. Posting window vs. cron drift.** Keep option (a) for now: a 45 to 75 minute window
+  with the cron every 30 minutes (`5,35`). Occasional misses from late cron runs are
+  accepted. Changing to a wider window or a 15-minute cron later is a config or cron
+  change only.
+- **D5. At most once.** Confirmed. A post is never sent twice; a rare lost post after a
+  crash is acceptable.
+- **D6. Display time zone.** Eastern (`America/New_York`), shown as `ET`.
+- **D7. Repository visibility.** The repository is public (confirmed). The `main` branch ruleset in
+  docs/ops/github-settings.md is a required setting (section 2.6), not conditional.
+  Actions minutes on standard runners are free.
+- **D8. Not enough data.** A tracked player with no prior games this season gets no post
+  and a logged warning. No "not enough games" message and no use of last season's games.
+- **D9. Which games count.** Regular season only (NBA Cup group games included, since they
+  are regular season). Preseason, play-in, and playoffs are not projected.
+- **D10. Status changes after posting.** No follow-up post. One pre-game post per
+  player-game.
+- **D11. Telemetry (factory, not product).** Destination: a local OpenTelemetry
+  collector on Jordan's machine that writes to a file (no hosted backend, no token, no
+  cost). Jordan approves the telemetry ticket editing `.claude/settings.json` to point the
+  agents' telemetry at that local collector. The ticket is unblocked and stays last in
+  feature 1. The collector's output file lives outside the repo (or in a gitignored
+  path) so telemetry is never committed to the public repo.
+- **D12. Testing roadmap phase 2.** Feature 7, after the MVP (features 1 to 6). It needs a
+  second secret, `DISCORD_WEBHOOK_URL_STAGING`, which Jordan adds before that feature
+  starts.
+- **Packages.** requests, pytest-cov, types-requests, and setuptools are approved and added
+  to the approved list in docs/standards/python.md (section 5).
+- **PRD ambiguities.** The resolutions in section 7.4 are accepted as written. Teams are
+  read from the data, not the PRD.
+
+### 7.3 Open questions for Jordan
+
+None. All questions from the earlier draft are answered in section 7.2 (the telemetry
+destination, the last one open, is D11).
+
+### 7.4 PRD ambiguities and contradictions found (resolutions accepted by Jordan)
+
+1. **Team list.** The PRD lists Giannis Antetokounmpo with MIA and Luka Dončić with LAL.
+   The design does not rely on these; teams are read from the daily `players` refresh,
+   never from the PRD or config. The six tracked players are those in section 3.3.
+2. **"About 60 minutes" vs. a 30-minute cron and a 45 to 75 minute window.** Compatible
+   only when the cron is on time; occasional misses accepted (D4).
+3. **"Never sent twice" vs. reliable delivery.** Both cannot be guaranteed; the design
+   uses at most once (D5).
+4. **Data source is nba_api, but FR3 needs injury status** that nba_api does not provide,
+   and paid sources are a non-goal. Resolved by the ESPN status source (D1).
+5. **Success metric says "rolling window" but the eval message says "season-to-date".** The
+   window size is not given. The design posts season-to-date (per the message format) and
+   stores every result, so a rolling-window MAE can be computed later without schema
+   changes. No rolling-window number is posted in the MVP.
+6. **"Each morning"** has no time zone or time. The design uses 14:00 UTC with a 17:00 UTC
+   final attempt (9 or 10 AM and 12 or 1 PM Eastern).
+7. **Eval for players who were out or did not play** is not specified. The design omits
+   players who got an out notice, shows "Did not play" for DNPs, and excludes both from
+   error averages.
+8. **"Ingest league-wide game logs"** is satisfied by storing all players' logs, though the
+   v1 baseline only reads tracked players' logs plus league-wide team stats.
+9. **Storage ("SQLite, or Postgres if awkward") and delivery ("webhook, or a bot token")**
+   were left open; decided in section 1.
+
+---
+
+## 8. Feature breakdown
+
+Features in build order. Each one merges to `main` on its own and leaves `main` working.
+Nothing is scheduled until feature 5, so features 2 to 4 deploy no behavior. Suggested
+ticket splits are guidance for the TPM, who owns the final cut.
+
+### Feature 1: `scaffold` (project scaffold plus CI gates)
+
+Goal: the guardrails exist before any bot code.
+
+- `pyproject.toml` with pinned dependencies (section 5), the `dev` extra, and all tool
+  config (ruff, mypy strict, pytest, coverage `fail_under = 80`).
+- `nba_bot/` package with `__init__.py`, `__main__.py`, and a `cli.py` whose `main()`
+  supports `--help` and `--version` only, returning exit code 0.
+- `tests/conftest.py` with the autouse socket block; `tests/unit/`, `tests/integration/`,
+  `tests/functional/`, `tests/e2e/`, `tests/fixtures/` (with `.gitkeep`); one unit test of
+  `main(["--version"])` and one test proving the socket block raises.
+- `.gitignore` (including `state/`), README section with the local commands
+  (`pip install -e ".[dev]"`, `ruff check .`, `ruff format --check .`, `mypy`, `pytest`).
+- `docs/standards/python.md` already lists the approved packages (done at sign-off); no
+  ticket needed.
+- `.github/workflows/ci.yml` (section 2.6).
+- `.github/workflows/ship.yml` (section 2.6) and `docs/ops/github-settings.md`, with the
+  `main` ruleset as a required step (D7).
+- Telemetry ticket, last in the feature, unblocked (D11): OpenTelemetry settings in
+  `.claude/settings.json` (edit approved) pointing at a local collector, plus the local
+  collector config that writes to a file outside the repo or in a gitignored path, and a
+  short doc on how Jordan starts the collector.
+
+Suggested tickets: (1) package, tooling config, conftest, README; (2) ci.yml; (3) ship.yml
+and github-settings doc; (4) telemetry to a local file collector.
+
+### Feature 2: `core` (domain, config, clock, storage)
+
+- `domain.py`, `clock.py`, `seasons.py`.
+- `config.py` and `config/bot.toml` with the six tracked players.
+- `storage/base.py`, `storage/migrations.py`, `storage/sqlite_store.py` with every table in
+  section 3 and every `Store` method in section 4.4.
+
+Suggested tickets: (1) domain, clock, seasons; (2) config loader and bot.toml;
+(3) migrations and store for reference data, schedule, logs, team stats, fetch_log;
+(4) store for statuses, projections, results, posts (including `claim_post` uniqueness
+and `abandon_stale_claims`).
+
+### Feature 3: `data-providers` (provider interfaces, nba_api, status, ingest)
+
+- `providers/base.py`, `providers/retry.py`.
+- `providers/nba_api_provider.py` with fetch and parse functions, plus the saved nba_api
+  fixtures.
+- `probe` CLI command and a `workflow_dispatch`-only `probe.yml` workflow, run once by
+  Jordan from Actions to confirm stats.nba.com is reachable from GitHub's IPs (risk 1).
+- `providers/espn_status_provider.py` and its fixtures (ESPN source approved, D1).
+- `jobs/ingest.py` and the `ingest` CLI command.
+
+Suggested tickets: (1) provider protocols and retry; (2) nba_api schedule, teams, players
+parsing; (3) nba_api game logs and team stats parsing; (4) probe command and workflow;
+(5) status provider; (6) ingest job and CLI command.
+
+### Feature 4: `projection` (modular projection method and baseline)
+
+- `projection/base.py`, `projection/features.py`, `projection/baseline.py`,
+  `projection/registry.py`.
+
+Suggested tickets: (1) model protocol, registry, and `build_inputs`; (2) baseline model
+with hand-computed test cases (every factor, back-to-back, missing context, fewer than 5
+games, no games).
+
+### Feature 5: `pregame-posts` (first deploy of bot behavior)
+
+- `messages.py` pregame and out formatters.
+- `discord/publisher.py`.
+- `jobs/pregame.py` and `jobs/send.py`, with the `pregame` and `send` CLI commands.
+- `ops/state_branch.py` and the `state` CLI commands.
+- `.github/workflows/pregame.yml` (cron, concurrency group, dry-run input, the five steps
+  in section 2.3).
+
+Suggested tickets: (1) pregame and out formatters; (2) webhook and console publishers;
+(3) state branch pull and push; (4) plan_pregame; (5) send_claimed and the CLI commands;
+(6) pregame workflow. Before merging to `main`, Jordan adds the `DISCORD_WEBHOOK_URL`
+secret and runs the workflow once with `dry_run`.
+
+### Feature 6: `next-day-eval`
+
+- `jobs/evaluate.py` (`compute_results`, `season_error_summary`, `plan_eval`).
+- `messages.py` eval formatter.
+- `eval` CLI command.
+- `.github/workflows/morning.yml` (two crons, `--final` on the second, artifact backup).
+
+Suggested tickets: (1) compute_results and season_error_summary; (2) eval formatter;
+(3) plan_eval and CLI command; (4) morning workflow.
+
+### Feature 7: `ops-phase-2` (testing roadmap phase 2; after the MVP, D12)
+
+Before this feature starts, Jordan adds the `DISCORD_WEBHOOK_URL_STAGING` secret.
+
+- Staging: `DISCORD_WEBHOOK_URL_STAGING` secret and a `target` input on both workflows so a
+  manual run posts to the test channel.
+- Smoke test: a `workflow_dispatch` and post-deploy job that runs `probe` and a staging
+  post.
+- Monitoring: a final workflow step that, on failure of a scheduled run, posts a short
+  alert to the staging webhook (GitHub's own failure email also applies).
