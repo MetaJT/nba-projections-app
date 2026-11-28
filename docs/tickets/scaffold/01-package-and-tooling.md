@@ -1,7 +1,7 @@
 # 01: Python package, tooling config, test harness, and README
 
 **Feature:** scaffold
-**Status:** todo
+**Status:** merged (PR #2)
 
 > **Checks for this ticket:** the CI gates do not exist yet (ci.yml arrives in ticket 02, and
 > no ruleset requires it until feature 1 merges to `main`). The reviewer and Jordan are the

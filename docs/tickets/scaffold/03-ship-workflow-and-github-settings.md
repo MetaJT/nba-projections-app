@@ -1,7 +1,7 @@
 # 03: Ship workflow and GitHub settings doc
 
 **Feature:** scaffold
-**Status:** todo
+**Status:** merged (PR #4)
 
 > **Checks for this ticket:** the CI gates are not in force yet. No ruleset requires the
 > `ci` check until feature 1 merges to `main` and Jordan applies the ruleset described in

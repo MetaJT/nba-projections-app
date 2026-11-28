@@ -9,3 +9,7 @@
 {"ticket": "02-ci-workflow", "feature": "scaffold", "worker": "builder", "model": "sonnet", "round": 1, "result": "passed", "reason": null, "date": "2026-11-28"}
 {"ticket": "02-ci-workflow", "feature": "scaffold", "worker": "validator", "model": "sonnet", "round": 1, "result": "passed", "reason": null, "date": "2026-11-28"}
 {"ticket": "02-ci-workflow", "feature": "scaffold", "worker": "reviewer", "model": "opus", "round": 1, "result": "passed", "reason": null, "date": "2026-11-28"}
+{"ticket": "03-ship-workflow-and-github-settings", "feature": "scaffold", "worker": "tpm", "model": "opus", "round": 1, "result": "passed", "reason": "amended ticket: main ruleset requires 0 approvals", "date": "2026-11-28"}
+{"ticket": "03-ship-workflow-and-github-settings", "feature": "scaffold", "worker": "builder", "model": "sonnet", "round": 1, "result": "passed", "reason": null, "date": "2026-11-28"}
+{"ticket": "03-ship-workflow-and-github-settings", "feature": "scaffold", "worker": "validator", "model": "sonnet", "round": 1, "result": "passed", "reason": null, "date": "2026-11-28"}
+{"ticket": "03-ship-workflow-and-github-settings", "feature": "scaffold", "worker": "reviewer", "model": "opus", "round": 1, "result": "passed", "reason": null, "date": "2026-11-28"}

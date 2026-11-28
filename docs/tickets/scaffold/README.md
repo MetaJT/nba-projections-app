@@ -20,7 +20,7 @@ runs once it is on `main`.
 | --- | --- | --- | --- | --- |
 | 1 | [01-package-and-tooling](01-package-and-tooling.md) | `pyproject.toml` with pinned deps and tool config, `nba_bot` package with `--help`/`--version` CLI, socket-blocking `conftest.py`, test folders, `.gitignore`, README commands | None | merged (PR #2) |
 | 2 | [02-ci-workflow](02-ci-workflow.md) | `.github/workflows/ci.yml`: the four gates in one `ci` job on every pull request | 01 | merged (PR #3) |
-| 3 | [03-ship-workflow-and-github-settings](03-ship-workflow-and-github-settings.md) | `.github/workflows/ship.yml` auto-merge of labeled `feature/*` pull requests into `main`, plus `docs/ops/github-settings.md` | 02 | todo |
+| 3 | [03-ship-workflow-and-github-settings](03-ship-workflow-and-github-settings.md) | `.github/workflows/ship.yml` auto-merge of labeled `feature/*` pull requests into `main`, plus `docs/ops/github-settings.md` | 02 | merged (PR #4) |
 | 4 | [04-telemetry-local-collector](04-telemetry-local-collector.md) | `.claude/settings.json` OpenTelemetry env pointing at a local `otelcol-contrib` file collector, its config, `.gitignore` entry, and a start/stop doc | 01 (last per D11) | todo |
 
 No ticket for `docs/standards/python.md`: the approved packages were added at design
