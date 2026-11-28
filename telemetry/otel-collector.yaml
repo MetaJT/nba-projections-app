@@ -1,0 +1,21 @@
+# Local collector for Claude Code factory telemetry (decision D11).
+# Run from the repository root; see docs/ops/telemetry.md.
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: localhost:4317
+
+exporters:
+  file:
+    path: telemetry/output/claude-code.json
+    create_directory: true
+
+service:
+  pipelines:
+    metrics:
+      receivers: [otlp]
+      exporters: [file]
+    logs:
+      receivers: [otlp]
+      exporters: [file]

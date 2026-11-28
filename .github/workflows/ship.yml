@@ -1,0 +1,47 @@
+name: Ship
+
+# Merges a labeled feature pull request into main after CI passes on the exact
+# tested commit. workflow_run workflows only run from the default branch.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  ship:
+    runs-on: ubuntu-latest
+    # Guard 1: CI concluded with success.
+    # Guard 2: the CI run was triggered by a pull request.
+    # Guard 3: the tested branch is a feature branch.
+    if: >-
+      github.event.workflow_run.conclusion == 'success'
+      && github.event.workflow_run.event == 'pull_request'
+      && startsWith(github.event.workflow_run.head_branch, 'feature/')
+    steps:
+      - name: Merge the pull request if it is based on main and labeled ship
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.workflow_run.pull_requests[0].number }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          if [ -z "$PR_NUMBER" ]; then
+            echo "No pull request on this run. Not merging."
+            exit 0
+          fi
+          base=$(gh pr view "$PR_NUMBER" --json baseRefName --jq .baseRefName)
+          # Guard 4: the pull request targets main.
+          if [ "$base" != "main" ]; then
+            echo "Base branch is $base, not main. Not merging."
+            exit 0
+          fi
+          # Guard 5: the pull request carries the ship label.
+          if ! gh pr view "$PR_NUMBER" --json labels --jq '.labels[].name' | grep -qx 'ship'; then
+            echo "Pull request has no ship label. Not merging."
+            exit 0
+          fi
+          gh pr merge "$PR_NUMBER" --merge --match-head-commit "$HEAD_SHA"

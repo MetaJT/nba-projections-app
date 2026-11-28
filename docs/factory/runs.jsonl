@@ -1,0 +1,27 @@
+{"ticket": null, "feature": "project-design", "worker": "architect", "model": "opus", "round": 1, "result": "passed", "reason": null, "date": "2026-11-28"}
+{"ticket": null, "feature": "project-design", "worker": "architect", "model": "opus", "round": 2, "result": "passed", "reason": "recorded Jordan sign-off decisions D1-D12 and package approvals", "date": "2026-11-28"}
+{"ticket": null, "feature": "scaffold", "worker": "tpm", "model": "opus", "round": 1, "result": "passed", "reason": null, "date": "2026-11-28"}
+{"ticket": "01-package-and-tooling", "feature": "scaffold", "worker": "builder", "model": "sonnet", "round": 1, "result": "passed", "reason": null, "date": "2026-11-28"}
+{"ticket": "01-package-and-tooling", "feature": "scaffold", "worker": "validator", "model": "sonnet", "round": 1, "result": "passed", "reason": null, "date": "2026-11-28"}
+{"ticket": "01-package-and-tooling", "feature": "scaffold", "worker": "reviewer", "model": "opus", "round": 1, "result": "sent back", "reason": "test: criteria 1 and 9 have no named test; no pasted gate output on PR", "date": "2026-11-28"}
+{"ticket": "01-package-and-tooling", "feature": "scaffold", "worker": "validator", "model": "sonnet", "round": 2, "result": "passed", "reason": null, "date": "2026-11-28"}
+{"ticket": "01-package-and-tooling", "feature": "scaffold", "worker": "reviewer", "model": "opus", "round": 2, "result": "passed", "reason": null, "date": "2026-11-28"}
+{"ticket": "02-ci-workflow", "feature": "scaffold", "worker": "builder", "model": "sonnet", "round": 1, "result": "passed", "reason": null, "date": "2026-11-28"}
+{"ticket": "02-ci-workflow", "feature": "scaffold", "worker": "validator", "model": "sonnet", "round": 1, "result": "passed", "reason": null, "date": "2026-11-28"}
+{"ticket": "02-ci-workflow", "feature": "scaffold", "worker": "reviewer", "model": "opus", "round": 1, "result": "passed", "reason": null, "date": "2026-11-28"}
+{"ticket": "03-ship-workflow-and-github-settings", "feature": "scaffold", "worker": "tpm", "model": "opus", "round": 1, "result": "passed", "reason": "amended ticket: main ruleset requires 0 approvals", "date": "2026-11-28"}
+{"ticket": "03-ship-workflow-and-github-settings", "feature": "scaffold", "worker": "builder", "model": "sonnet", "round": 1, "result": "passed", "reason": null, "date": "2026-11-28"}
+{"ticket": "03-ship-workflow-and-github-settings", "feature": "scaffold", "worker": "validator", "model": "sonnet", "round": 1, "result": "passed", "reason": null, "date": "2026-11-28"}
+{"ticket": "03-ship-workflow-and-github-settings", "feature": "scaffold", "worker": "reviewer", "model": "opus", "round": 1, "result": "passed", "reason": null, "date": "2026-11-28"}
+{"ticket": null, "feature": "scaffold", "worker": "architect", "model": "opus", "round": 1, "result": "passed", "reason": "added Jordan-approved pyyaml/types-PyYAML to approved packages", "date": "2026-11-28"}
+{"ticket": "04-telemetry-local-collector", "feature": "scaffold", "worker": "architect", "model": "opus", "round": 1, "result": "passed", "reason": "revised D11: telemetry env via telemetry/run_claude.py launcher, not project settings", "date": "2026-11-28"}
+{"ticket": "04-telemetry-local-collector", "feature": "scaffold", "worker": "builder", "model": "sonnet", "round": 1, "result": "passed", "reason": "criteria 8-9 left for Jordan manual check per ticket", "date": "2026-11-28"}
+{"ticket": "04-telemetry-local-collector", "feature": "scaffold", "worker": "validator", "model": "sonnet", "round": 1, "result": "passed", "reason": "criteria 8-9 manual for Jordan", "date": "2026-11-28"}
+{"ticket": "04-telemetry-local-collector", "feature": "scaffold", "worker": "reviewer", "model": "opus", "round": 1, "result": "passed", "reason": null, "date": "2026-11-28"}
+{"ticket": "04-telemetry-local-collector", "feature": "scaffold", "worker": "manual-check (Jordan, run by orchestrator)", "model": null, "round": 1, "result": "sent back", "reason": "criterion 8 failed: no telemetry with OTEL vars only in project .claude/settings.json (clean Terminal, claude -p); criterion 9 passed; to architect", "date": "2026-11-28"}
+{"ticket": "04-telemetry-local-collector", "feature": "scaffold", "worker": "tpm", "model": "opus", "round": 2, "result": "passed", "reason": "amended ticket 04 to launcher design", "date": "2026-11-28"}
+{"ticket": "04-telemetry-local-collector", "feature": "scaffold", "worker": "builder", "model": "sonnet", "round": 2, "result": "passed", "reason": null, "date": "2026-11-28"}
+{"ticket": "04-telemetry-local-collector", "feature": "scaffold", "worker": "manual-check (Jordan, run by orchestrator)", "model": null, "round": 2, "result": "passed", "reason": null, "date": "2026-11-28"}
+{"ticket": "04-telemetry-local-collector", "feature": "scaffold", "worker": "validator", "model": "sonnet", "round": 2, "result": "passed", "reason": null, "date": "2026-11-28"}
+{"ticket": "04-telemetry-local-collector", "feature": "scaffold", "worker": "reviewer", "model": "opus", "round": 2, "result": "passed", "reason": null, "date": "2026-11-28"}
+{"ticket": null, "feature": "scaffold", "worker": "validator (end-to-end)", "model": "sonnet", "round": 1, "result": "passed", "reason": null, "date": "2026-11-28"}

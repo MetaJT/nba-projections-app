@@ -1,0 +1,40 @@
+"""Factory launcher: turn on Claude Code telemetry, then replace this process with claude.
+
+Standard library only. Start every factory session with
+``python telemetry/run_claude.py [claude args...]`` (decision D11).
+"""
+
+import os
+import sys
+from collections.abc import Mapping, Sequence
+from typing import Final
+
+TELEMETRY_ENV: Final[Mapping[str, str]] = {
+    "CLAUDE_CODE_ENABLE_TELEMETRY": "1",
+    "OTEL_METRICS_EXPORTER": "otlp",
+    "OTEL_LOGS_EXPORTER": "otlp",
+    "OTEL_EXPORTER_OTLP_PROTOCOL": "grpc",
+    "OTEL_EXPORTER_OTLP_ENDPOINT": "http://localhost:4317",
+}
+
+
+def build_env(base: Mapping[str, str]) -> dict[str, str]:
+    """Return a copy of base with the telemetry settings applied on top."""
+    env = dict(base)
+    env.update(TELEMETRY_ENV)
+    return env
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Exec claude with telemetry enabled; return 127 if claude is not on PATH."""
+    args = sys.argv[1:] if argv is None else argv
+    try:
+        os.execvpe("claude", ["claude", *args], build_env(os.environ))
+    except FileNotFoundError:
+        print("run_claude: 'claude' was not found on PATH", file=sys.stderr)
+        return 127
+    return 0  # pragma: no cover - execvpe does not return
+
+
+if __name__ == "__main__":
+    sys.exit(main())
