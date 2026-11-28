@@ -26,3 +26,4 @@
 {"ticket": "04-telemetry-local-collector", "feature": "scaffold", "worker": "reviewer", "model": "opus", "round": 2, "result": "passed", "reason": null, "date": "2026-11-28"}
 {"ticket": null, "feature": "scaffold", "worker": "validator (end-to-end)", "model": "sonnet", "round": 1, "result": "passed", "reason": null, "date": "2026-11-28"}
 {"ticket": null, "feature": "core", "worker": "tpm", "model": "opus", "round": 1, "result": "passed", "reason": null, "date": "2026-11-28"}
+{"ticket": "07-09 (store)", "feature": "core", "worker": "tpm", "model": "opus", "round": 1, "result": "sent back", "reason": "design underspecifies Store methods for tickets 07-09; 12 questions to architect", "date": "2026-11-28"}
