@@ -1,7 +1,7 @@
 # 05: Store migrations, SqliteStore, and reference data (teams, players, fetch_log)
 
 **Feature:** core
-**Status:** todo
+**Status:** merged (PR #10, after 2 rounds)
 
 ## Goal
 
