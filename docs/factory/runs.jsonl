@@ -6,3 +6,6 @@
 {"ticket": "01-package-and-tooling", "feature": "scaffold", "worker": "reviewer", "model": "opus", "round": 1, "result": "sent back", "reason": "test: criteria 1 and 9 have no named test; no pasted gate output on PR", "date": "2026-11-28"}
 {"ticket": "01-package-and-tooling", "feature": "scaffold", "worker": "validator", "model": "sonnet", "round": 2, "result": "passed", "reason": null, "date": "2026-11-28"}
 {"ticket": "01-package-and-tooling", "feature": "scaffold", "worker": "reviewer", "model": "opus", "round": 2, "result": "passed", "reason": null, "date": "2026-11-28"}
+{"ticket": "02-ci-workflow", "feature": "scaffold", "worker": "builder", "model": "sonnet", "round": 1, "result": "passed", "reason": null, "date": "2026-11-28"}
+{"ticket": "02-ci-workflow", "feature": "scaffold", "worker": "validator", "model": "sonnet", "round": 1, "result": "passed", "reason": null, "date": "2026-11-28"}
+{"ticket": "02-ci-workflow", "feature": "scaffold", "worker": "reviewer", "model": "opus", "round": 1, "result": "passed", "reason": null, "date": "2026-11-28"}
