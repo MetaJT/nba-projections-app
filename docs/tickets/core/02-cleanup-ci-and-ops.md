@@ -1,7 +1,7 @@
 # 02: Cleanup: CI workflow hardening, collector rotation, deploy-flow doc notes
 
 **Feature:** core
-**Status:** todo
+**Status:** merged (PR #8)
 
 > **Cleanup ticket** cut from docs/factory/warnings.md (rows from scaffold/02, scaffold/03,
 > scaffold/04). None of these changes the design contract: the gate commands, the

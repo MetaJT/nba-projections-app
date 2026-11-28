@@ -35,3 +35,6 @@
 {"ticket": "01-cleanup-test-tooling", "feature": "core", "worker": "validator", "model": "sonnet", "round": 2, "result": "passed", "reason": null, "started_at": "2026-11-28T23:01:05Z", "ended_at": "2026-11-28T23:05:43Z"}
 {"ticket": "01-cleanup-test-tooling", "feature": "core", "worker": "reviewer", "model": "opus", "round": 2, "result": "passed", "reason": null, "started_at": "2026-11-28T23:05:43Z", "ended_at": "2026-11-28T23:06:20Z"}
 {"ticket": null, "feature": "core", "worker": "architect", "model": "opus", "round": 1, "result": "passed", "reason": "recorded D13 (up-to-date branches) and D11 worker attribution by time window", "started_at": "2026-11-28T23:06:37Z", "ended_at": "2026-11-28T23:07:23Z"}
+{"ticket": "02-cleanup-ci-and-ops", "feature": "core", "worker": "builder", "model": "sonnet", "round": 1, "result": "passed", "reason": null, "started_at": "2026-11-28T23:07:25Z", "ended_at": "2026-11-28T23:09:28Z"}
+{"ticket": "02-cleanup-ci-and-ops", "feature": "core", "worker": "validator", "model": "sonnet", "round": 1, "result": "passed", "reason": null, "started_at": "2026-11-28T23:09:28Z", "ended_at": "2026-11-28T23:11:05Z"}
+{"ticket": "02-cleanup-ci-and-ops", "feature": "core", "worker": "reviewer", "model": "opus", "round": 1, "result": "passed", "reason": null, "started_at": "2026-11-28T23:11:05Z", "ended_at": "2026-11-28T23:12:57Z"}

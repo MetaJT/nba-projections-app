@@ -23,7 +23,7 @@ protocol holds all 29 methods of design section 4.4 after ticket 10.
 | Order | Ticket | Summary | Depends on | Status |
 | --- | --- | --- | --- | --- |
 | 1 | [01-cleanup-test-tooling](01-cleanup-test-tooling.md) | Add pinned `pyyaml` + `types-PyYAML`; rewrite the ci, ship, telemetry, and e2e scaffold tests to `yaml.safe_load`; share the launcher loader; block `connect_ex`/`sendto`/`sendmsg` in tests; exclude only `*.md` from Ruff format | None | merged (PR #7) |
-| 2 | [02-cleanup-ci-and-ops](02-cleanup-ci-and-ops.md) | `ci.yml`: gate step names 1 to 4, `permissions: contents: read`, Node 24 action versions; collector file rotation; two deploy-flow notes in github-settings.md | 01 | todo |
+| 2 | [02-cleanup-ci-and-ops](02-cleanup-ci-and-ops.md) | `ci.yml`: gate step names 1 to 4, `permissions: contents: read`, Node 24 action versions; collector file rotation; two deploy-flow notes in github-settings.md | 01 | merged (PR #8) |
 | 3 | [03-domain-clock-seasons](03-domain-clock-seasons.md) | `domain.py` enums and frozen dataclasses (not yet `Projection`), `clock.py` (`Clock`, `SystemClock`, `FixedClock`), `seasons.py` (`nba_date`, `season_for`) | 02 (order only) | todo |
 | 4 | [04-config-loader](04-config-loader.md) | `config/bot.toml` with the six tracked players and `config.py` `load_config` into `BotConfig`, with `ConfigError` rules, env defaults, and empty or whitespace-only env values treated as unset (R8) | 03 (order only) | todo |
 | 5 | [05-store-migrations-and-reference-data](05-store-migrations-and-reference-data.md) | Migration runner on `PRAGMA user_version`, `Store` protocol, `SqliteStore` with teams, players, fetch_log | 03 | todo |
