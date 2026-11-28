@@ -52,7 +52,11 @@ def test_criterion_3_tool_config() -> None:
     assert tool["ruff"]["line-length"] == 100
     assert sorted(tool["ruff"]["lint"]["select"]) == sorted(["E", "F", "W", "I", "B", "UP", "ANN"])
     assert tool["mypy"]["strict"] is True
-    assert tool["mypy"]["files"] == ["nba_bot", "tests"]
+    assert tool["mypy"]["files"] == [
+        "nba_bot",
+        "tests",
+        "telemetry/run_claude.py",
+    ]
     overrides = tool["mypy"]["overrides"]
     flagged = [o for o in overrides if o.get("ignore_missing_imports") is True]
     modules = [
