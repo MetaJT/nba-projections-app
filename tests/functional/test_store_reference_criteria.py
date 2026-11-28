@@ -349,3 +349,77 @@ def test_pyproject_packages_list_every_package_dir() -> None:
     }
     assert on_disk <= listed, on_disk - listed
     assert "nba_bot.storage" in listed
+
+
+# ---- design 4.4: one Store call is one transaction ----
+
+
+def _bad_team(team_id: int) -> Team:
+    bad: Any = None  # violates teams.abbr NOT NULL
+    return Team(team_id, bad, "Bad")
+
+
+def _bad_player(player_id: int) -> PlayerInfo:
+    bad: Any = None  # violates players.full_name NOT NULL
+    return PlayerInfo(player_id, bad, None)
+
+
+def test_design_4_4_team_batch_with_bad_later_row_is_atomic(db: Path) -> None:
+    store = SqliteStore(db)
+    store.upsert_teams([DEN])
+    with pytest.raises(sqlite3.Error):
+        store.upsert_teams([Team(2, "BOS", "Boston Celtics"), _bad_team(3)])
+    with pytest.raises(sqlite3.Error):
+        store.upsert_teams([Team(DEN.team_id, "DEN", "Changed"), _bad_team(4)])
+    assert _query(db, "SELECT team_id, name FROM teams ORDER BY team_id") == [
+        (DEN.team_id, "Denver Nuggets")
+    ]
+    # store remains usable after the failure
+    store.upsert_teams([Team(2, "BOS", "Boston Celtics")])
+    assert store.get_team(2) == Team(2, "BOS", "Boston Celtics")
+    store.close()
+
+
+def test_design_4_4_player_batch_with_bad_later_row_is_atomic(db: Path) -> None:
+    store = SqliteStore(db)
+    store.upsert_players([PlayerInfo(10, "Old Name", 1)], AT)
+    later = datetime(2026, 11, 29, tzinfo=UTC)
+    with pytest.raises(sqlite3.Error):
+        store.upsert_players([PlayerInfo(11, "New Guy", 2), _bad_player(12)], later)
+    with pytest.raises(sqlite3.Error):
+        store.upsert_players([PlayerInfo(10, "Changed", 9), _bad_player(13)], later)
+    assert _query(db, "SELECT player_id, full_name, team_id, updated_at FROM players") == [
+        (10, "Old Name", 1, "2026-11-28T00:30:00+00:00")
+    ]
+    store.close()
+
+
+def test_design_4_4_failed_write_leaves_no_open_transaction(db: Path) -> None:
+    store = SqliteStore(db)
+    with pytest.raises(sqlite3.Error):
+        store.upsert_teams([DEN, _bad_team(3)])
+    other = sqlite3.connect(db, timeout=0.2)
+    try:
+        other.execute("INSERT INTO fetch_log VALUES ('x', 'y')")  # needs the write lock
+        other.commit()
+    finally:
+        other.close()
+    store.close()
+
+
+def test_design_4_4_failed_migration_raises_and_releases_file(
+    db: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    SqliteStore(db).close()
+    bad = [*MIGRATIONS, "CREATE TABLE half_done (x INTEGER); INSERT INTO nope VALUES (1);"]
+    monkeypatch.setattr(migrations, "MIGRATIONS", bad)
+    with pytest.raises(sqlite3.Error):
+        SqliteStore(db)
+    other = sqlite3.connect(db, timeout=0.2)
+    try:
+        other.execute("INSERT INTO fetch_log VALUES ('x', 'y')")
+        other.commit()
+    finally:
+        other.close()
+    assert "half_done" not in _tables(db)
+    assert _user_version(db) == len(MIGRATIONS)
