@@ -919,6 +919,8 @@ def load_config(path: Path, env: Mapping[str, str]) -> BotConfig: ...
 | pytest-cov | dev | Required to measure coverage and fail CI below 80% (CI gate 4). |
 | types-requests | dev | Type stubs so mypy strict can check code that uses requests. |
 | setuptools | build | Build backend named in pyproject.toml so `pip install -e .` works. Standard Python packaging. |
+| pyyaml | dev | Tests only: parses the GitHub workflow files (`.github/workflows/*.yml`) so workflow tests assert on real structure. Replaces the hand-written YAML parser in `tests/functional/test_ci_workflow_criteria.py` and the regex text checks in `tests/functional/test_ship_workflow_criteria.py` (reviewer warnings in docs/factory/warnings.md). Never imported by `nba_bot/`. Approved separately by Jordan on 2026-11-28, after sign-off. |
+| types-PyYAML | dev | Type stubs so mypy strict can check tests that use pyyaml. |
 
 ### Considered and not used
 
@@ -1034,7 +1036,10 @@ Decision Dn answers the former open question Qn.
   second secret, `DISCORD_WEBHOOK_URL_STAGING`, which Jordan adds before that feature
   starts.
 - **Packages.** requests, pytest-cov, types-requests, and setuptools are approved and added
-  to the approved list in docs/standards/python.md (section 5).
+  to the approved list in docs/standards/python.md (section 5). pyyaml and types-PyYAML
+  (dev, tests only, to parse workflow files) were approved later the same day and added the
+  same way; the TPM cuts a cleanup ticket to add them to `pyproject.toml` and rewrite the
+  two workflow test files to use them.
 - **PRD ambiguities.** The resolutions in section 7.4 are accepted as written. Teams are
   read from the data, not the PRD.
 

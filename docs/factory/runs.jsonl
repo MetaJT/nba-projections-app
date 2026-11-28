@@ -13,3 +13,4 @@
 {"ticket": "03-ship-workflow-and-github-settings", "feature": "scaffold", "worker": "builder", "model": "sonnet", "round": 1, "result": "passed", "reason": null, "date": "2026-11-28"}
 {"ticket": "03-ship-workflow-and-github-settings", "feature": "scaffold", "worker": "validator", "model": "sonnet", "round": 1, "result": "passed", "reason": null, "date": "2026-11-28"}
 {"ticket": "03-ship-workflow-and-github-settings", "feature": "scaffold", "worker": "reviewer", "model": "opus", "round": 1, "result": "passed", "reason": null, "date": "2026-11-28"}
+{"ticket": null, "feature": "scaffold", "worker": "architect", "model": "opus", "round": 1, "result": "passed", "reason": "added Jordan-approved pyyaml/types-PyYAML to approved packages", "date": "2026-11-28"}
