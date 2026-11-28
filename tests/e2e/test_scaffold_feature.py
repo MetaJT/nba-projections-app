@@ -21,7 +21,7 @@ def _readme_commands() -> list[str]:
 
 
 def test_ci_runs_the_commands_the_readme_documents() -> None:
-    run_lines = [m.strip().strip('"') for m in re.findall(r"^\s+run: (.+)$", CI, re.M)]
+    run_lines = [m.strip() for m in re.findall(r"^\s+run: (.+)$", CI, re.M)]
     for command in _readme_commands():
         assert any(line.startswith(command) for line in run_lines), command
 
