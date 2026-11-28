@@ -47,3 +47,6 @@
 {"ticket": "05-store-migrations-and-reference-data", "feature": "core", "worker": "builder", "model": "sonnet", "round": 2, "result": "passed", "reason": null, "started_at": "2026-11-28T23:25:45Z", "ended_at": "2026-11-28T23:27:03Z"}
 {"ticket": "05-store-migrations-and-reference-data", "feature": "core", "worker": "validator", "model": "sonnet", "round": 2, "result": "passed", "reason": null, "started_at": "2026-11-28T23:27:03Z", "ended_at": "2026-11-28T23:28:15Z"}
 {"ticket": "05-store-migrations-and-reference-data", "feature": "core", "worker": "reviewer", "model": "opus", "round": 2, "result": "passed", "reason": null, "started_at": "2026-11-28T23:28:15Z", "ended_at": "2026-11-28T23:29:17Z"}
+{"ticket": "06-store-games-and-game-logs", "feature": "core", "worker": "builder", "model": "sonnet", "round": 1, "result": "passed", "reason": null, "started_at": "2026-11-28T23:30:04Z", "ended_at": "2026-11-28T23:32:11Z"}
+{"ticket": "06-store-games-and-game-logs", "feature": "core", "worker": "validator", "model": "sonnet", "round": 1, "result": "passed", "reason": null, "started_at": "2026-11-28T23:32:11Z", "ended_at": "2026-11-28T23:34:46Z"}
+{"ticket": "06-store-games-and-game-logs", "feature": "core", "worker": "reviewer", "model": "opus", "round": 1, "result": "passed", "reason": null, "started_at": "2026-11-28T23:34:46Z", "ended_at": "2026-11-28T23:36:23Z"}

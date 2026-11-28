@@ -1,7 +1,7 @@
 # 06: Store games and player game logs
 
 **Feature:** core
-**Status:** todo
+**Status:** merged (PR #11)
 
 ## Goal
 

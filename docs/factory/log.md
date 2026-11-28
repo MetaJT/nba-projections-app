@@ -12,3 +12,4 @@ One entry per ticket, added by the orchestrator when the ticket closes.
 | core/02-cleanup-ci-and-ops | core | yes | 0 | no | None (Jordan pre-approved ticket merges) |
 | core/03-domain-clock-seasons | core | yes | 0 | no | None (Jordan pre-approved ticket merges) |
 | core/05-store-migrations-and-reference-data | core | no | 1 (reviewer sent code back: per-call writes not one transaction) | no | None (Jordan pre-approved ticket merges) |
+| core/06-store-games-and-game-logs | core | yes | 0 | no | None (Jordan pre-approved ticket merges) |
