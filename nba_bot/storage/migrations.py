@@ -24,6 +24,49 @@ MIGRATIONS: list[str] = [
         fetched_at TEXT NOT NULL
     );
     """,
+    # 2: schedule and player game logs
+    """
+    CREATE TABLE games (
+        game_id TEXT PRIMARY KEY,
+        season TEXT NOT NULL,
+        game_date TEXT NOT NULL,
+        tipoff_utc TEXT NOT NULL,
+        home_team_id INTEGER NOT NULL,
+        away_team_id INTEGER NOT NULL,
+        status TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    );
+    CREATE INDEX idx_games_tipoff_utc ON games (tipoff_utc);
+    CREATE INDEX idx_games_game_date ON games (game_date);
+    CREATE TABLE player_game_logs (
+        game_id TEXT NOT NULL,
+        player_id INTEGER NOT NULL,
+        team_id INTEGER NOT NULL,
+        opponent_team_id INTEGER NOT NULL,
+        season TEXT NOT NULL,
+        game_date TEXT NOT NULL,
+        is_home INTEGER NOT NULL,
+        minutes REAL NOT NULL,
+        pts INTEGER NOT NULL,
+        reb INTEGER NOT NULL,
+        ast INTEGER NOT NULL,
+        oreb INTEGER NOT NULL,
+        dreb INTEGER NOT NULL,
+        fgm INTEGER NOT NULL,
+        fga INTEGER NOT NULL,
+        fg3m INTEGER NOT NULL,
+        fg3a INTEGER NOT NULL,
+        ftm INTEGER NOT NULL,
+        fta INTEGER NOT NULL,
+        stl INTEGER NOT NULL,
+        blk INTEGER NOT NULL,
+        tov INTEGER NOT NULL,
+        pf INTEGER NOT NULL,
+        plus_minus INTEGER NOT NULL,
+        PRIMARY KEY (game_id, player_id)
+    );
+    CREATE INDEX idx_player_game_logs_player_date ON player_game_logs (player_id, game_date);
+    """,
 ]
 
 

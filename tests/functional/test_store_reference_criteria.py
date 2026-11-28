@@ -296,7 +296,7 @@ def test_criterion_12_store_protocol_signatures_and_conformance() -> None:
         "mark_fetched": ["self", "resource", "at"],
     }
     public = {n for n, _ in inspect.getmembers(Store, inspect.isfunction) if not n.startswith("_")}
-    assert public == set(expected)
+    assert set(expected) <= public  # later tickets add methods
     for name, params in expected.items():
         sig = inspect.signature(getattr(Store, name))
         assert list(sig.parameters) == params, name

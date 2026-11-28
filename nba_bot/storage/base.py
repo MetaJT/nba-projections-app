@@ -1,10 +1,10 @@
 """The Store protocol: every read and write the bot makes goes through it."""
 
 from collections.abc import Sequence
-from datetime import datetime
+from datetime import date, datetime
 from typing import Protocol
 
-from nba_bot.domain import PlayerInfo, Team
+from nba_bot.domain import PlayerGameLog, PlayerInfo, ScheduledGame, Team
 
 
 class Store(Protocol):
@@ -16,6 +16,22 @@ class Store(Protocol):
     def upsert_players(self, players: Sequence[PlayerInfo], at: datetime) -> None: ...
 
     def get_player(self, player_id: int) -> PlayerInfo | None: ...
+
+    # schedule
+    def upsert_games(self, games: Sequence[ScheduledGame], at: datetime) -> None: ...
+
+    def get_game(self, game_id: str) -> ScheduledGame | None: ...
+
+    def games_on(self, game_date: date) -> list[ScheduledGame]: ...
+
+    # game logs
+    def upsert_player_game_logs(self, logs: Sequence[PlayerGameLog]) -> None: ...
+
+    def player_logs_before(
+        self, player_id: int, season: str, before: date
+    ) -> list[PlayerGameLog]: ...
+
+    def get_game_log(self, game_id: str, player_id: int) -> PlayerGameLog | None: ...
 
     # freshness
     def last_fetched(self, resource: str) -> datetime | None: ...
