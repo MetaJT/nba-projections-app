@@ -1,7 +1,11 @@
 # Technical Design: NBA Projection Bot (v1 MVP)
 
 **Status:** signed off by Jordan (2026-11-28). His answers to the open questions are
-recorded as decisions in section 7.2. No questions remain open (7.3).
+recorded as decisions in section 7.2. Revised the same day to answer the TPM's
+questions on feature 2 (Store behaviour) and the architect rows in
+docs/factory/warnings.md; those changes are listed in section 7.5 and need Jordan's
+sign-off before the TPM cuts tickets 07 to 09. Two factory questions are open for
+Jordan (7.3).
 **Source:** docs/PRD.md (v1)
 
 ---
@@ -156,7 +160,9 @@ Rules that keep the project rules enforceable:
   providers as arguments typed by the protocols in `providers/base.py`.
 - Only `discord/publisher.py` talks to Discord. Jobs other than `send.py` never send.
 - Only `projection/registry.py` names concrete models. Jobs receive a `ProjectionModel`.
-- Only `storage/sqlite_store.py` contains SQL. Everything else uses the `Store` protocol.
+- Only the `nba_bot/storage/` package contains SQL or imports `sqlite3`: `migrations.py`
+  holds the schema SQL, `sqlite_store.py` holds the queries. Everything else uses the
+  `Store` protocol.
 - `messages.py` is pure (no I/O), so formats are tested without fakes.
 - All "now" comes from a `Clock` passed in; nothing calls `datetime.now()` directly
   except `SystemClock`.
@@ -259,9 +265,19 @@ named `ci`, Python 3.12, pip cache, `pip install -e ".[dev]"`, then:
 **`ship.yml`** (automatic merge of a finished feature into `main`):
 
 - Trigger: `workflow_run` for workflow `CI`, type `completed`.
-- Proceeds only if the run concluded `success`, came from a `pull_request` event, its head
-  branch matches `feature/*`, the pull request's base is `main`, and the pull request has
-  the label `ship`.
+- Proceeds only if all of these hold (each is a numbered guard comment in the file):
+  1. the run concluded `success`;
+  2. it came from a `pull_request` event;
+  3. its head branch matches `feature/*`;
+  4. its head repository is this repository
+     (`github.event.workflow_run.head_repository.full_name == github.repository`), so a
+     fork's branch named `feature/*` never qualifies;
+  5. `pull_requests[0].head.sha` equals `workflow_run.head_sha`, because GitHub lists open
+     pull requests matching the head branch or sha, not necessarily the one CI tested; if
+     they differ the job logs one line and exits 0 without merging;
+  6. the pull request's base is `main`;
+  7. the pull request has the label `ship`.
+  Guards 1 to 4 go in the job `if:`; 5 to 7 in the step, before the merge command.
 - Runs `gh pr merge <number> --merge --match-head-commit <tested sha>`, so only the exact
   commit CI tested is merged.
 - `permissions: contents: write, pull-requests: write`.
@@ -298,7 +314,8 @@ after feature 1 merges (the `ci` check must exist before it can be required). Th
 All timestamps are stored as UTC ISO 8601 strings (`2026-11-28T00:30:00+00:00`). All NBA
 dates (`game_date`) are calendar dates in America/New_York, stored as `YYYY-MM-DD`.
 Seasons are stored as `"2026-27"`. Schema version is tracked with `PRAGMA user_version`;
-`storage/migrations.py` holds an ordered list of SQL migrations applied on open.
+`storage/migrations.py` holds an ordered list of SQL migrations applied on open. It and
+`storage/sqlite_store.py` are the only files with SQL (section 2.2).
 
 ### 3.2 Tables
 
@@ -364,8 +381,12 @@ reproduced and backtested later)
 | opp_pts_per100 | REAL NOT NULL | |
 | opp_reb_per100 | REAL NOT NULL | |
 | opp_ast_per100 | REAL NOT NULL | |
+| saved_at | TEXT NOT NULL | UTC time the row was written (decision R3) |
 
-Primary key `(season, team_id, as_of_date)`.
+Primary key `(season, team_id, as_of_date)`. A row is never updated or replaced once
+written: the first snapshot of an Eastern date wins, and later ingests on the same date
+leave it unchanged (decision R3). To reproduce a projection, use the latest snapshot with
+`as_of_date <= ` the game's `game_date` and `saved_at <= ` the projection's `created_at`.
 
 **`player_status_snapshots`** (every status fetched before a post)
 
@@ -394,7 +415,9 @@ Primary key `(season, team_id, as_of_date)`.
 | created_at | TEXT NOT NULL | |
 
 Unique `(game_id, player_id, model_name)`. Keyed by model so a future ML model can store
-projections for the same games and be compared in evals.
+projections for the same games and be compared in evals. A row is never updated or
+replaced, so what was posted can always be read back (decision R4). `details_json` is
+`json.dumps(details, sort_keys=True)`.
 
 **`projection_results`**
 
@@ -406,6 +429,8 @@ projections for the same games and be compared in evals.
 | actual_pts, actual_reb, actual_ast | INTEGER NULL | |
 | err_pts, err_reb, err_ast | REAL NULL | signed: actual minus projected |
 | evaluated_at | TEXT NOT NULL | |
+
+At most one result per projection; a result is never updated or replaced.
 
 **`posts`**
 
@@ -421,9 +446,14 @@ projections for the same games and be compared in evals.
 | status | TEXT NOT NULL | `claimed`, `sent`, `failed`, `abandoned` |
 | run_id | TEXT NOT NULL | `${github.run_id}-${github.run_attempt}` |
 | claimed_at | TEXT NOT NULL | |
-| sent_at | TEXT NULL | |
-| discord_message_id | TEXT NULL | |
-| error | TEXT NULL | failure reason; never contains the webhook URL |
+| sent_at | TEXT NULL | set by `mark_sent` only |
+| failed_at | TEXT NULL | set by `mark_failed` only (decision R6) |
+| discord_message_id | TEXT NULL | set by `mark_sent` only |
+| error | TEXT NULL | failure reason, set by `mark_failed` only; never contains the webhook URL |
+
+Index `(run_id, status)`. Status moves only `claimed -> sent`, `claimed -> failed`, or
+`claimed -> abandoned`; `sent`, `failed`, and `abandoned` are final (decision R6). A post
+row is never deleted.
 
 **`fetch_log`**
 
@@ -467,7 +497,11 @@ team list can go stale with trades.
 
 Environment variables: `DISCORD_WEBHOOK_URL` (required for `send` unless `--dry-run`),
 `BOT_DB_PATH` (default `state/nba_bot.sqlite3`), `BOT_CONFIG_PATH` (default
-`config/bot.toml`), `BOT_STATE_BRANCH` (default `bot-data`).
+`config/bot.toml`), `BOT_STATE_BRANCH` (default `bot-data`). For all four, a variable that
+is unset, empty, or only whitespace is treated as unset (GitHub Actions passes `""` for a
+missing secret); otherwise its value is used with surrounding whitespace stripped. So an
+empty `DISCORD_WEBHOOK_URL` gives `discord_webhook_url = None`, and `send` without
+`--dry-run` exits 2 (decision R8).
 
 ---
 
@@ -521,7 +555,16 @@ class PlayerStatus:
 
 @dataclass(frozen=True)
 class StatLine: pts: float; reb: float; ast: float
+
+@dataclass(frozen=True)
+class Projection:            # lives here, not in projection/base.py (decision R7)
+    player_id: int; game_id: str; model_name: str; model_version: str
+    stats: StatLine; expected_minutes: float; details: Mapping[str, float]
 ```
+
+`Projection` is in `domain.py` because both `storage/` (feature 2) and `projection/`
+(feature 4) use it, and `storage/` must not import from `projection/`. It is added to
+`domain.py` by the feature 2 ticket that stores projections.
 
 ### 4.2 Clock and seasons
 
@@ -610,12 +653,18 @@ saved fixture.
 ### 4.4 Storage (`nba_bot/storage/base.py`)
 
 ```python
+class StoreConflictError(Exception): ...
+# Raised when a write would break a stored invariant: a duplicate projection or result, a
+# result for an unknown projection, or a mark on a post that is missing or not `claimed`.
+# The store raises it before changing anything; sqlite3 exceptions never leave the store.
+
 @dataclass(frozen=True)
 class PostRecord:
     post_key: str; kind: PostKind; content: str; status: PostStatus; run_id: str
     claimed_at: datetime; game_id: str | None = None; player_id: int | None = None
     eval_date: date | None = None; projection_id: int | None = None
-    sent_at: datetime | None = None; discord_message_id: str | None = None; error: str | None = None
+    sent_at: datetime | None = None; failed_at: datetime | None = None
+    discord_message_id: str | None = None; error: str | None = None
 
 @dataclass(frozen=True)
 class StoredProjection:
@@ -642,7 +691,7 @@ class Store(Protocol):
     def upsert_player_game_logs(self, logs: Sequence[PlayerGameLog]) -> None: ...
     def player_logs_before(self, player_id: int, season: str, before: date) -> list[PlayerGameLog]: ...  # newest first
     def get_game_log(self, game_id: str, player_id: int) -> PlayerGameLog | None: ...
-    def save_team_stats(self, stats: Sequence[TeamSeasonStats], as_of: date) -> None: ...
+    def save_team_stats(self, stats: Sequence[TeamSeasonStats], as_of: date, at: datetime) -> None: ...
     def team_stats_as_of(self, season: str, on_or_before: date) -> dict[int, TeamSeasonStats]: ...  # latest snapshot per team
     # freshness
     def last_fetched(self, resource: str) -> datetime | None: ...
@@ -668,8 +717,78 @@ class SqliteStore:  # implements Store
     def close(self) -> None: ...
 ```
 
-`season_results` only includes projections whose pregame post was `sent`, so the published
-error averages match what users saw.
+**Method behaviour** (what ticket criteria check). "Published" below means: a `posts` row
+exists with `kind = 'pregame'`, `status = 'sent'`, and `projection_id` equal to the
+projection's id. Every list is returned in the stated order; ties break on the last key
+named. Writes from one call are one transaction.
+
+Schedule:
+
+- `games_tipping_between(start_utc, end_utc)`: games with `start_utc <= tipoff_utc <
+  end_utc` (start inclusive, end exclusive), **in every status**, ordered by
+  `tipoff_utc`, then `game_id`. `plan_pregame` keeps only `scheduled` ones (decision R1).
+  Both arguments must be timezone-aware; a naive datetime raises `ValueError`.
+- `team_played_on(team_id, game_date)`: `True` if a game on that `game_date` has the team as
+  home or away and its status is anything other than `postponed` (`scheduled`,
+  `in_progress`, or `final`). A postponed game was not played, so it does not make the next
+  game a back-to-back (decision R2).
+
+Team stats:
+
+- `save_team_stats(stats, as_of, at)`: inserts one row per team with `as_of_date = as_of`
+  and `saved_at = at`. If a row for `(season, team_id, as_of_date)` already exists it is
+  left unchanged and that team's new row is dropped (no error). Other teams in the same
+  call are still inserted (decision R3).
+- `team_stats_as_of(season, on_or_before)`: for each team, the row with the greatest
+  `as_of_date <= on_or_before` in that season; empty dict if none.
+
+Status, projections, results:
+
+- `record_status(game_id, status)`: appends a `player_status_snapshots` row; never
+  conflicts.
+- `save_projection(projection, at)`: inserts and returns the new `projection_id`, with
+  `created_at = at`. If a row with the same `(game_id, player_id, model_name)` exists it
+  raises `StoreConflictError` and the existing row is unchanged (decision R4).
+- `get_projection(projection_id)`: the stored row, with `details` equal to what was saved;
+  `None` if missing.
+- `projections_missing_results(model_name)`: projections of that model that are
+  published, whose game has status `final`, and that have no `projection_results` row,
+  ordered by the game's `tipoff_utc`, then `projection_id`. The store does all three
+  filters in one query (decision R5). Unpublished projections and projections for
+  postponed games never get a result.
+- `save_result(result)`: inserts. Raises `StoreConflictError` if a result for that
+  `projection_id` exists or no such projection exists; nothing is written.
+- `season_results(season, model_name, player_id, through)`: results of published
+  projections of that model and player whose game has `games.season = season` and
+  `games.game_date <= through` (inclusive), ordered by `game_date`, then `projection_id`.
+  It **includes** `did_play = False` results; `season_error_summary` skips them when it
+  averages (decision R5).
+
+Posts:
+
+- `get_post(post_key)`: the row or `None`.
+- `claim_post(post)`: `post.status` must be `CLAIMED` and `sent_at`, `failed_at`,
+  `discord_message_id`, and `error` must be `None`; otherwise `ValueError` and nothing is
+  written. Inserts with `INSERT ... ON CONFLICT DO NOTHING`; returns `True` if inserted,
+  `False` if the key exists in any status (the existing row is unchanged). The store does
+  not check that kind-specific fields are set; the planners build the record (decision R6).
+- `claimed_posts(run_id)`: posts with `status = 'claimed'` and that `run_id`, ordered by
+  `claimed_at`, then `post_key`.
+- `abandon_stale_claims(current_run_id)`: sets `status = 'abandoned'` on every `claimed`
+  post whose `run_id` differs; returns how many. Other columns are unchanged.
+- `mark_sent(post_key, message_id, at)`: on a `claimed` post sets `status = 'sent'`,
+  `discord_message_id`, and `sent_at = at`.
+- `mark_failed(post_key, error, at)`: on a `claimed` post sets `status = 'failed'`,
+  `error`, and `failed_at = at`.
+- `mark_sent` and `mark_failed` raise `StoreConflictError` if the post does not exist or
+  its status is not `claimed`; the row is unchanged. A final status is never overwritten
+  (decision R6).
+- `sent_pregame_posts_on(game_date)`: posts with `kind = 'pregame'` (not `out`) and
+  `status = 'sent'` whose `game_id` is a game with `games.game_date = game_date`, ordered by
+  the game's `tipoff_utc`, then `post_key`.
+
+`season_results` only includes published projections, so the published error averages
+match what users saw.
 
 ### 4.5 Projection (`nba_bot/projection/`)
 
@@ -686,12 +805,9 @@ class ProjectionInputs:
     team_stats: TeamSeasonStats | None
     opponent_stats: TeamSeasonStats | None
     league_averages: LeagueAverages | None
-    is_back_to_back: bool                        # team played on game_date - 1 day
+    is_back_to_back: bool                        # store.team_played_on(team_id, game_date - 1 day)
 
-@dataclass(frozen=True)
-class Projection:
-    player_id: int; game_id: str; model_name: str; model_version: str
-    stats: StatLine; expected_minutes: float; details: Mapping[str, float]
+# Projection is defined in nba_bot/domain.py (section 4.1, decision R7) and imported here.
 
 class InsufficientDataError(Exception): ...
 
@@ -746,6 +862,8 @@ def run_ingest(store: Store, provider: StatsProvider, clock: Clock, config: BotC
 # max_age None forces a refresh. Otherwise skips if every resource in fetch_log is newer
 # than max_age. On ProviderError for one resource, keeps the stored data, does not update
 # its fetch_log entry, and re-raises after the other resources are attempted.
+# Team stats are saved with save_team_stats(stats, as_of=nba_date(clock.now(), league_tz),
+# at=clock.now()).
 
 # jobs/pregame.py
 def plan_pregame(store: Store, stats_provider: StatsProvider, status_provider: StatusProvider,
@@ -755,6 +873,10 @@ def plan_pregame(store: Store, stats_provider: StatsProvider, status_provider: S
 # posts the out notice and saves no projection. InsufficientDataError: no post, logged
 # warning (decision D8). If ingest fails but stored data exists, planning continues with
 # stored data. A status change after the post sends nothing further (decision D10).
+# Games come from store.games_tipping_between(now + window_min, now + window_max), then
+# only status `scheduled` is kept (decision R1). If save_projection raises
+# StoreConflictError (a projection was saved by an earlier run that never claimed its
+# post), the player gets no post this run and a warning is logged (decision R4).
 
 # jobs/evaluate.py
 @dataclass(frozen=True)
@@ -876,6 +998,11 @@ def main(argv: Sequence[str] | None = None, deps: Deps | None = None) -> int: ..
 
 Exit codes: 0 success (including "nothing to do"), 1 a job or send failure, 2 usage or
 config error (for example `send` without `DISCORD_WEBHOOK_URL` and without `--dry-run`).
+`main([])` (no subcommand, and `state` with no action) prints the help text to stderr and
+returns 2, like any other usage error; it does not build `Deps` or open the store.
+`--help` and `--version` still print to stdout and return 0. This replaces the scaffold's
+`return 0` for no arguments and is built with the first subcommand in feature 3
+(decision R9).
 `probe` calls every provider method against the real sources, prints row counts and field
 names, and with `--save-dir` writes the raw responses; it is run by hand or with
 `workflow_dispatch`, never in tests or on a schedule. Logging uses the stdlib `logging`
@@ -901,6 +1028,8 @@ class BotConfig:
 
 def load_config(path: Path, env: Mapping[str, str]) -> BotConfig: ...
 # raises ConfigError on missing keys, weights not summing to 1.0, window_min >= window_max
+# env values that are empty or whitespace-only count as unset (section 3.3, decision R8):
+# DISCORD_WEBHOOK_URL="" -> discord_webhook_url is None; BOT_DB_PATH="" -> the default.
 ```
 
 ---
@@ -1056,14 +1185,22 @@ Decision Dn answers the former open question Qn.
     #   CLAUDE_CODE_ENABLE_TELEMETRY="1", OTEL_METRICS_EXPORTER="otlp",
     #   OTEL_LOGS_EXPORTER="otlp", OTEL_EXPORTER_OTLP_PROTOCOL="grpc",
     #   OTEL_EXPORTER_OTLP_ENDPOINT="http://localhost:4317"
+    STRIPPED_ENV: Final[tuple[str, ...]]     # exactly these two keys:
+    #   "OTEL_LOG_USER_PROMPTS", "OTEL_LOG_ASSISTANT_RESPONSES"
     def build_env(base: Mapping[str, str]) -> dict[str, str]
-        # returns a copy of base with TELEMETRY_ENV applied on top (the launcher's values win)
+        # returns a copy of base without any STRIPPED_ENV key (whatever its value), with
+        # TELEMETRY_ENV applied on top (the launcher's values win); base is not modified
     def main(argv: Sequence[str] | None = None) -> int
         # os.execvpe("claude", ["claude", *argv], build_env(os.environ));
-        # if `claude` is not on PATH: one line to stderr and return 127
+        # if `claude` is not on PATH (FileNotFoundError): one line to stderr, return 127;
+        # any other OSError (PermissionError, not executable, and so on): one line to
+        # stderr naming the error class and its message, no traceback, return 126
     ```
     No other telemetry variables: no headers, tokens, or keys, and no
-    `OTEL_LOG_USER_PROMPTS` or tool-input logging.
+    `OTEL_LOG_USER_PROMPTS` or tool-input logging. The launcher removes the two
+    content-logging variables in `STRIPPED_ENV` even if Jordan's shell sets them, so prompt
+    and response text never reaches the collector output (decision R10).
+    docs/ops/telemetry.md names both as variables the launcher always removes.
   - **Options rejected.** User settings (`~/.claude/settings.json`): outside the repo, so
     no one can review it, and it would export telemetry from all of Jordan's projects into
     this file. A shell profile: the same problem of reaching every project. direnv: an
@@ -1091,16 +1228,24 @@ Decision Dn answers the former open question Qn.
 ### 7.3 Open questions for Jordan
 
 All questions from the earlier draft are answered in section 7.2 (the telemetry
-destination is D11). One factory (not product) question is open:
+destination is D11). Two factory (not product) questions are open:
 
-1. **Telemetry by worker (D11).** Claude Code's default attributes may not identify which
-   worker (subagent) produced a record. The environment is per process, so the launcher
+1. **Telemetry by worker (D11).** Trade-off: add start and end timestamps to
+   `docs/factory/runs.jsonl` (a CLAUDE.md change) so records can be joined to workers by
+   time window, or accept telemetry per line session only. Claude Code's default
+   attributes may not identify which worker (subagent) produced a record. The environment is per process, so the launcher
    cannot tag workers. Ticket scaffold/04 records in its pull request which attributes the
    records actually carry (names only, no values). If none identifies the agent, the
    candidate fix is to join records to `docs/factory/runs.jsonl` by time window. That works
    because workers run one at a time, but runs.jsonl would need start and end timestamps,
    and its fields are defined in CLAUDE.md. That change needs Jordan's decision. It is not
    part of feature 1. Until then, telemetry is per line session, not per worker.
+2. **"Require branches to be up to date" on the `main` ruleset** (reviewer warning on
+   ship.yml). Trade-off: turning it on guarantees `main` gets exactly the merge result CI
+   tested, but whenever `main` moves first the feature pull request must be updated and CI
+   rerun before `ship.yml` can merge it; leaving it off keeps one-step merges, with a small
+   risk while `ship.yml` is the only thing that moves `main`. The design leaves it off
+   until Jordan decides.
 
 ### 7.4 PRD ambiguities and contradictions found (resolutions accepted by Jordan)
 
@@ -1126,6 +1271,62 @@ destination is D11). One factory (not product) question is open:
    v1 baseline only reads tracked players' logs plus league-wide team stats.
 9. **Storage ("SQLite, or Postgres if awkward") and delivery ("webhook, or a bot token")**
    were left open; decided in section 1.
+
+### 7.5 Design revisions after the TPM's feature 2 questions (2026-11-28, pending Jordan's sign-off)
+
+The TPM's questions are in docs/tickets/core/README.md. Rn is an architect decision; the
+details are in sections 3 and 4 where noted.
+
+- **R1. Posting-window query** (TPM Q1). `games_tipping_between` is half-open
+  (`start <= tipoff < end`), so the windows of two runs 30 minutes apart never overlap,
+  and it returns every status; `plan_pregame` filters to `scheduled`. The store stays a
+  plain query and the "scheduled only" rule stays in the job that section 2.3 gives it to.
+- **R2. Back-to-back** (Q2). Any game on the date except a `postponed` one counts as
+  played. `scheduled` counts too, because if ingest failed, yesterday's game may still be
+  stored as `scheduled` though it was played; a postponed game was not played.
+- **R3. Team-stats snapshot per day** (Q3). First snapshot of an Eastern date wins; a
+  later same-date ingest (the 17:00 UTC `--force`) leaves it unchanged. Replacing would
+  break the reproduce-a-projection goal in 3.2. A new `saved_at` column (and an `at`
+  argument on `save_team_stats`) records when each snapshot was written, so a projection
+  is reproduced from the latest snapshot that existed at its `created_at`, even when the
+  day's snapshot arrived after it. Cost: a late game's effect on team stats waits for the
+  next day's snapshot, a small effect on season-long averages.
+- **R4. Duplicate projection** (Q4). `save_projection` raises `StoreConflictError` and
+  keeps the existing row. Replacing could change the numbers behind a post users already
+  saw; returning the existing id could pair a new message with old numbers. A duplicate
+  only happens when an earlier run saved a projection but never claimed its post; that
+  player-game then gets no post, which D5 already accepts.
+- **R5. Results queries** (Q5, Q6). The store filters: `projections_missing_results`
+  returns only published projections whose game is `final`, and `season_results` only
+  published ones, matched on `games.season` and `games.game_date <= through` (inclusive).
+  `season_results` includes did-not-play results; `season_error_summary` skips them, as
+  `ErrorSummary` and 7.4 item 7 already say.
+- **R6. Post status changes** (Q7, Q8, Q9, Q10). New `failed_at` column for
+  `mark_failed`. Status only leaves `claimed`; marking a missing or non-`claimed` post
+  raises `StoreConflictError` and changes nothing, so a `sent` post can never be
+  re-marked, which supports D5. `claim_post` accepts only a fresh `CLAIMED` record
+  (`ValueError` otherwise). `sent_pregame_posts_on` returns kind `pregame` only, because
+  out notices are not part of the eval (7.4 item 7), and matches on the game's
+  `game_date`.
+- **R7. Where `Projection` lives** (Q12). Moved to `domain.py` instead of the TPM's plan of
+  a partial `projection/base.py`, so `storage/` never imports `projection/` (which itself
+  reads the `Store`). Section 4.5 imports it from `domain.py`.
+- **R8. Empty environment variables** (Q11). Empty or whitespace-only counts as unset
+  for all four variables. So an unset GitHub secret gives `discord_webhook_url = None`,
+  and `send` without `--dry-run` exits 2 instead of posting to `""`.
+- **R9. `main([])`** (warnings row, scaffold/01). Prints help to stderr and returns 2 (a
+  usage error per 4.10). Built in feature 3 with the first subcommand.
+- **R10. Launcher hardening** (warnings rows, scaffold/04). `build_env` removes
+  `OTEL_LOG_USER_PROMPTS` and `OTEL_LOG_ASSISTANT_RESPONSES`, so prompt and response
+  text cannot reach the output file from Jordan's shell. Any `OSError` other than
+  `FileNotFoundError` from `os.execvpe` prints one stderr line and returns 126 (the shell's
+  "found but cannot run" code). Both are added to the D11 contract.
+- **R11. ship.yml guards** (warnings row, scaffold/03). Added a same-repository guard and a
+  check that `pull_requests[0].head.sha` equals the tested `head_sha` (section 2.6, guards 4
+  and 5).
+- **SQL boundary** (non-blocking note). Section 2.2 now names the `nba_bot/storage/`
+  package as the SQL boundary (`migrations.py` for schema, `sqlite_store.py` for
+  queries), matching 3.1 and tickets 05 and 06.
 
 ---
 
@@ -1167,7 +1368,10 @@ and github-settings doc; (4) telemetry to a local file collector.
 - `domain.py`, `clock.py`, `seasons.py`.
 - `config.py` and `config/bot.toml` with the six tracked players.
 - `storage/base.py`, `storage/migrations.py`, `storage/sqlite_store.py` with every table in
-  section 3 and every `Store` method in section 4.4.
+  section 3 and every `Store` method in section 4.4, following the method behaviour list
+  there (decisions R1 to R6).
+- `Projection` added to `domain.py` (decision R7) by the ticket that stores projections.
+- The empty-environment-variable rule in `config.py` (decision R8).
 
 Suggested tickets: (1) domain, clock, seasons; (2) config loader and bot.toml;
 (3) migrations and store for reference data, schedule, logs, team stats, fetch_log;
@@ -1182,7 +1386,10 @@ and `abandon_stale_claims`).
 - `probe` CLI command and a `workflow_dispatch`-only `probe.yml` workflow, run once by
   Jordan from Actions to confirm stats.nba.com is reachable from GitHub's IPs (risk 1).
 - `providers/espn_status_provider.py` and its fixtures (ESPN source approved, D1).
-- `jobs/ingest.py` and the `ingest` CLI command.
+- `jobs/ingest.py` and the `ingest` CLI command, with the no-subcommand rule for
+  `main([])` (decision R9).
+- Factory hardening carried from the feature 1 warnings, as cleanup tickets (the TPM
+  places them): the launcher changes in decision R10 and the ship.yml guards in R11.
 
 Suggested tickets: (1) provider protocols and retry; (2) nba_api schedule, teams, players
 parsing; (3) nba_api game logs and team stats parsing; (4) probe command and workflow;
