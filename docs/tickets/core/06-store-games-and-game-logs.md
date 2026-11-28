@@ -38,7 +38,7 @@ below).
 ## Out of scope
 
 - `games_tipping_between`, `team_played_on`, `save_team_stats`, and `team_stats_as_of`
-  (held for answers from the architect; see the README).
+  (ticket 07).
 - The `team_stats` table and every table after it in section 3.2.
 - Filtering logs by minutes played (that is `build_inputs`, feature 4).
 - Any change to migration 1 or to the methods from ticket 05.

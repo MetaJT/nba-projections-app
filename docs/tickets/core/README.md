@@ -1,8 +1,8 @@
 # Feature 2: core (domain, config, clock, storage)
 
 **Branch:** `feature/core` (cut from `main` at d3f39d4, after feature 1 merged via PR #6)
-**Design:** docs/design/nba-projection-bot.md, section 8 feature 2 (with sections 2.2, 3,
-4.1, 4.2, 4.4, 4.11)
+**Design:** docs/design/nba-projection-bot.md, section 8 feature 2 (with sections 2.2, 2.4,
+2.6, 3, 4.1, 4.2, 4.4, 4.11, D11 in 7.2, and revisions R1 to R11 in 7.5)
 
 Tickets are built one at a time in this order. Each ticket is one pull request from its own
 branch, cut from `feature/core`, back into `feature/core`.
@@ -13,100 +13,65 @@ higher). The `main` ruleset requires `ci` only on `main`; on ticket pull request
 waits for `ci` to pass (step 3c) before the reviewer looks. Coverage must stay at or above
 80% after every ticket.
 
-Tickets 01 and 02 are cleanup tickets cut from docs/factory/warnings.md and go first.
+Tickets 01, 02, and 11 are cleanup tickets cut from docs/factory/warnings.md. 01 and 02 go
+first; 11 was cut after the architect's decisions R10 and R11 and goes last (it only
+needs 02).
+Tickets 03 to 10 build the product code. The store tickets 05 to 10 each append one
+migration (10 adds none) and add `Store` methods in the order below, so the `Store`
+protocol holds all 29 methods of design section 4.4 after ticket 10.
 
 | Order | Ticket | Summary | Depends on | Status |
 | --- | --- | --- | --- | --- |
-| 1 | [01-cleanup-test-tooling](01-cleanup-test-tooling.md) | Add pinned `pyyaml` + `types-PyYAML`; rewrite the ci, ship, telemetry, and e2e scaffold tests to `yaml.safe_load`; share the launcher loader; block `connect_ex`/`sendto`/`sendmsg` in tests; exclude only `*.md` from Ruff format | None | todo |
+| 1 | [01-cleanup-test-tooling](01-cleanup-test-tooling.md) | Add pinned `pyyaml` + `types-PyYAML`; rewrite the ci, ship, telemetry, and e2e scaffold tests to `yaml.safe_load`; share the launcher loader; block `connect_ex`/`sendto`/`sendmsg` in tests; exclude only `*.md` from Ruff format | None | in progress |
 | 2 | [02-cleanup-ci-and-ops](02-cleanup-ci-and-ops.md) | `ci.yml`: gate step names 1 to 4, `permissions: contents: read`, Node 24 action versions; collector file rotation; two deploy-flow notes in github-settings.md | 01 | todo |
-| 3 | [03-domain-clock-seasons](03-domain-clock-seasons.md) | `domain.py` enums and frozen dataclasses, `clock.py` (`Clock`, `SystemClock`, `FixedClock`), `seasons.py` (`nba_date`, `season_for`) | 02 (order only) | todo |
-| 4 | [04-config-loader](04-config-loader.md) | `config/bot.toml` with the six tracked players and `config.py` `load_config` into `BotConfig`, with `ConfigError` rules and env defaults | 03 (order only) | todo |
+| 3 | [03-domain-clock-seasons](03-domain-clock-seasons.md) | `domain.py` enums and frozen dataclasses (not yet `Projection`), `clock.py` (`Clock`, `SystemClock`, `FixedClock`), `seasons.py` (`nba_date`, `season_for`) | 02 (order only) | todo |
+| 4 | [04-config-loader](04-config-loader.md) | `config/bot.toml` with the six tracked players and `config.py` `load_config` into `BotConfig`, with `ConfigError` rules, env defaults, and empty or whitespace-only env values treated as unset (R8) | 03 (order only) | todo |
 | 5 | [05-store-migrations-and-reference-data](05-store-migrations-and-reference-data.md) | Migration runner on `PRAGMA user_version`, `Store` protocol, `SqliteStore` with teams, players, fetch_log | 03 | todo |
 | 6 | [06-store-games-and-game-logs](06-store-games-and-game-logs.md) | Migration 2 (`games`, `player_game_logs`); `upsert_games`, `get_game`, `games_on`, `upsert_player_game_logs`, `player_logs_before`, `get_game_log` | 05 | todo |
+| 7 | [07-store-window-b2b-team-stats](07-store-window-b2b-team-stats.md) | Migration 3 (`team_stats` with `saved_at`); half-open `games_tipping_between` in every status (R1), `team_played_on` ignoring postponed games (R2), first-snapshot-wins `save_team_stats` and `team_stats_as_of` (R3) | 06 | todo |
+| 8 | [08-store-statuses-projections-results](08-store-statuses-projections-results.md) | `Projection` in `domain.py` (R7); migration 4 (`player_status_snapshots`, `projections`, `projection_results`); `StoreConflictError`, `StoredProjection`, `ProjectionResult`; `record_status`, write-once `save_projection` (R4), `get_projection`, write-once `save_result` | 07 | todo |
+| 9 | [09-store-posts](09-store-posts.md) | Migration 5 (`posts` with `failed_at`); `PostRecord`; `get_post`, `claim_post` (fresh `CLAIMED` only, insert-or-nothing), `claimed_posts`, `abandon_stale_claims`, `mark_sent`/`mark_failed` (only from `claimed`), `sent_pregame_posts_on` (pregame only) (R6) | 08 | todo |
+| 10 | [10-store-published-results-queries](10-store-published-results-queries.md) | `projections_missing_results` and `season_results`, filtered in the store to published projections (R5); `Store` complete | 09 | todo |
+| 11 | [11-cleanup-launcher-and-ship-guards](11-cleanup-launcher-and-ship-guards.md) | Launcher strips `OTEL_LOG_USER_PROMPTS`/`OTEL_LOG_ASSISTANT_RESPONSES` and returns 126 on other `OSError` (R10); `ship.yml` same-repository and head-sha guards (R11); ruleset doc records "require branches to be up to date" (Jordan, 2026-11-28) | 02 | todo |
 
-## Not yet cut: waiting on the architect
+## Changes after the architect's revision R1 to R11 (2026-11-28)
 
-The rest of feature 2 cannot be cut into checkable criteria until the architect answers
-the questions below. These tickets are planned, not written; they will be added to the
-table above (as 07 to 09) once the design answers them. Feature 2 does not merge to `main`
-until they are built.
+The twelve questions this README held are answered in design section 7.5 (R1 to R8) and
+sections 3 and 4. What changed in the tickets:
 
-| Planned | Covers | Blocked by |
-| --- | --- | --- |
-| 07 store-window-b2b-team-stats | `games_tipping_between`, `team_played_on`, migration for `team_stats`, `save_team_stats`, `team_stats_as_of` | Q1, Q2, Q3 |
-| 08 store-statuses-projections-results | `Projection` dataclass, migration for `player_status_snapshots`, `projections`, `projection_results`; `StoredProjection`, `ProjectionResult`; `record_status`, `save_projection`, `get_projection`, `projections_missing_results`, `save_result`, `season_results` | Q4, Q5, Q6, Q12 |
-| 09 store-posts | Migration for `posts`; `PostRecord`; `get_post`, `claim_post`, `claimed_posts`, `abandon_stale_claims`, `mark_sent`, `mark_failed`, `sent_pregame_posts_on` | Q7, Q8, Q9, Q10 |
+- The planned 07 to 09 are cut as 07 to 10. The results queries
+  (`projections_missing_results`, `season_results`) moved out of 08 into a new ticket 10,
+  because both filter on published projections, which needs the `posts` table from 09.
+  08 keeps the status, projection, and result writes.
+- `Projection` is added to `domain.py` by ticket 08 (R7), not to a partial
+  `projection/base.py`. Ticket 03's out-of-scope line now says so; ticket 03's criteria are
+  unchanged.
+- Ticket 04 gains three criteria (11 to 13) for R8: empty or whitespace-only env values
+  count as unset, and other values are stripped. The old out-of-scope line about empty
+  values is replaced. The other half of R8, `send` without `--dry-run` exiting 2 when
+  `discord_webhook_url` is `None`, cannot be tested in this feature because `send` does not
+  exist yet; it becomes a criterion of the feature 5 ticket that adds `send`.
+- The R10 and R11 hardening is cut here as ticket 11 rather than in feature 3, where design
+  section 8 lists it. Both changes are small and fully specified, and cutting them now
+  means the feature 3 merge to `main` already runs under the new `ship.yml` guards
+  (`workflow_run` uses the copy on `main`, so the `feature/core` merge itself still uses
+  the old ones). If Jordan prefers to keep them in feature 3, ticket 11 moves there
+  unchanged.
 
-Questions for the architect (design section 4.4 unless noted):
+## Carried to later features
 
-1. `games_tipping_between(start_utc, end_utc)`: is each end inclusive or exclusive? Does it
-   return games in every status (so `plan_pregame` filters to `scheduled`, section 2.3), or
-   only `scheduled` games?
-2. `team_played_on(team_id, game_date)`: which game statuses count as "played"? In
-   particular, does a `postponed` game on that date make the next game a back-to-back?
-3. `save_team_stats(stats, as_of)` when a snapshot for the same `(season, team_id,
-   as_of_date)` already exists (the 17:00 UTC `ingest --force` runs on the same Eastern
-   date as the 14:00 one): replace it, keep the first, or raise? Replacing means a
-   projection made between the two runs can no longer be reproduced from the stored
-   snapshot (section 3.2 says snapshots exist so projections can be reproduced).
-4. `save_projection(projection, at)` when a row with the same `(game_id, player_id,
-   model_name)` exists: raise (which exception), replace, or return the existing id?
-5. `projections_missing_results(model_name)`: does it return every projection of that
-   model with no `projection_results` row, or only published ones (sent pregame post)
-   whose game is final, as section 2.3 describes for `compute_results`? Which layer
-   filters?
-6. `season_results(season, model_name, player_id, through)`: does it include
-   `did_play = 0` results (leaving `ErrorSummary` to skip them)? Is `season` matched on
-   `games.season` of the projection's game, and is `through` inclusive of that game's
-   `game_date`?
-7. `mark_failed(post_key, error, at)`: the `posts` table has `claimed_at` and `sent_at`
-   only. Where does `at` go: a new `failed_at` column, `sent_at`, or nowhere?
-8. `mark_sent` and `mark_failed` on a post that is not `claimed` (already `sent`, `failed`,
-   or `abandoned`) or does not exist: no-op, raise, or overwrite?
-9. `sent_pregame_posts_on(game_date)`: kind `pregame` only, or also `out`? Is the date
-   matched on the post's game's `games.game_date`?
-10. `claim_post(post)`: must `post.status` be `CLAIMED` (raise otherwise), or is the record
-    stored with whatever status it carries?
-11. Section 3.3 / 4.11: `DISCORD_WEBHOOK_URL` present but empty (GitHub Actions passes `""`
-    for an unset secret): is `discord_webhook_url` `None` or `""`? This decides whether
-    `send` without `--dry-run` exits 2 (section 4.10) or tries to post. Ticket 04 gets one
-    added criterion once this is answered; until then its tests do not assert either way.
-12. Confirm where `Projection` lives. Section 4.5 puts it in `projection/base.py`
-    (feature 4), but `Store` (feature 2) needs it. The TPM plan is that ticket 08 creates
-    `nba_bot/projection/__init__.py` and `projection/base.py` with only the `Projection`
-    dataclass, and feature 4 adds the rest of that module. The alternative is moving
-    `Projection` to `domain.py`, which changes section 4.5.
-
-Not blocking: section 2.2 says only `storage/sqlite_store.py` contains SQL, while section
-3.1 puts the SQL migrations in `storage/migrations.py`. Tickets 05 and 06 treat the
-`nba_bot/storage/` package as the SQL boundary (no `sqlite3` import outside it). The
-architect may want to align the two sentences.
-
-## Warnings that need the architect (not turned into tickets)
-
-These rows stay open in docs/factory/warnings.md because fixing them changes a design
-contract:
-
-- `telemetry/run_claude.py`: whether the launcher drops `OTEL_LOG_USER_PROMPTS` and
-  `OTEL_LOG_ASSISTANT_RESPONSES` from the inherited environment, and whether the doc names
-  them as must-stay-unset (D11 launcher contract).
-- `telemetry/run_claude.py`: handling `PermissionError` and other `OSError` from
-  `os.execvpe` (needs an exit code and message in the D11 contract; today only "not on
-  PATH" returns 127).
-- `.github/workflows/ship.yml`: adding a same-repository guard and a head-sha check (adds
-  to the guard list in section 2.6).
-- `main` ruleset: whether to turn on "require branches to be up to date" (Jordan's
-  decision; changes the ruleset in section 2.6).
-- `nba_bot/cli.py`: what `main([])` (no subcommand) does, to be specified when the
-  subcommands arrive (section 4.10, feature 3).
-- Telemetry by worker (section 7.3): still open; not a warnings row.
+- Feature 3: `main([])` (no subcommand, and `state` with no action) prints help to stderr
+  and returns 2 (R9), built with the first subcommand. The warnings row stays open until
+  then.
+- Feature 3 and 5: R8 also applies to `BOT_CONFIG_PATH`, which the CLI reads.
+- Feature 5: `send` without `--dry-run` and with `discord_webhook_url is None` exits 2
+  (R8, section 4.10).
 
 ## Manual steps for Jordan
 
 | When | What |
 | --- | --- |
-| Before the builder starts | Sign off on tickets 01 to 06 and on the plan for 07 to 09 |
+| Before the builder starts ticket 07 | Sign off on tickets 07 to 11 and the amendments to 03 and 04 |
 | During ticket 02 review | Run `otelcol-contrib validate --config telemetry/otel-collector.yaml` from the repository root (criterion 11), or have the orchestrator run it for you |
 | After ticket 02 merges | Restart the local collector so file rotation takes effect |
-| Any time (not a ticket) | The scaffold/04 PR #5 description still describes round 1; the orchestrator or builder can edit that merged pull request's description so the merge record matches what merged (warnings row kept open until done) |
-| Before feature 2 merges to `main` | Nothing new for Jordan; note for the orchestrator: open the `feature/core` pull request with the `ship` label already on it, or rerun CI after labeling (ticket 02's deploy-flow note) |
+| Before feature 2 merges to `main` | Nothing new for Jordan; note for the orchestrator: open the `feature/core` pull request with the `ship` label already on it, or rerun CI after labeling (ticket 02's deploy-flow note). With "require branches to be up to date" on, the `feature/core` pull request must be up to date with `main` before `ship.yml` can merge it |

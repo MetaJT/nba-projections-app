@@ -47,12 +47,11 @@ docs/standards/testing.md (CI gates).
 
 ## Out of scope
 
-- `ship.yml` (adding a same-repository guard or a head-sha check changes the guard list in
-  design section 2.6; it needs the architect).
-- The `main` ruleset, including "require branches to be up to date" (Jordan's decision;
-  see the README).
+- `ship.yml` (the same-repository and head-sha guards, decision R11, are ticket 11).
+- The `main` ruleset and its section in github-settings.md, including "require branches
+  to be up to date" (Jordan turned it on 2026-11-28; ticket 11 records it in the doc).
 - `telemetry/run_claude.py` and anything about `OTEL_LOG_USER_PROMPTS` /
-  `OTEL_LOG_ASSISTANT_RESPONSES` (needs the architect).
+  `OTEL_LOG_ASSISTANT_RESPONSES` (decision R10, ticket 11).
 - `pyproject.toml` and the test infrastructure (ticket 01).
 - Any file under `nba_bot/`.
 

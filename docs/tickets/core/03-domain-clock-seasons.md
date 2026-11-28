@@ -27,7 +27,8 @@ Design references: section 4.1 (domain types), section 4.2 (clock and seasons), 
 ## Out of scope
 
 - `config.py` (ticket 04), storage (tickets 05 and later), and every other module.
-- The `Projection` dataclass (it lives in `projection/base.py`; see the README).
+- The `Projection` dataclass. It also lives in `domain.py` (design decision R7), but
+  ticket 08 adds it, together with the store that saves it.
 - Any change to `cli.py`.
 - Validation inside the dataclasses (no `__post_init__` checks); the design defines plain
   frozen records.
