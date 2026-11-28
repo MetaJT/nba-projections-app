@@ -4,8 +4,8 @@
 recorded as decisions in section 7.2. Revised the same day to answer the TPM's
 questions on feature 2 (Store behaviour) and the architect rows in
 docs/factory/warnings.md; those changes are listed in section 7.5 and need Jordan's
-sign-off before the TPM cuts tickets 07 to 09. Two factory questions are open for
-Jordan (7.3).
+sign-off before the TPM cuts tickets 07 to 09. The two factory questions that were open
+are decided (D11 worker attribution and D13, section 7.2); none are open (7.3).
 **Source:** docs/PRD.md (v1)
 
 ---
@@ -292,8 +292,12 @@ because `ship.yml` only runs once it exists on `main`.
 `docs/ops/github-settings.md` lists the one-time settings Jordan applies: create the `ship`
 label, add the `DISCORD_WEBHOOK_URL` secret, set Actions workflow permissions to allow
 `GITHUB_TOKEN` to create and approve pull requests, and a branch ruleset on `main` that
-requires a pull request, requires the `ci` status check to pass, blocks force pushes, and
-blocks deletion. The repository is public (decision D7), so rulesets are available on
+requires a pull request, requires the `ci` status check to pass, requires branches to be
+up to date before merging (decision D13, applied 2026-11-28), blocks force pushes, and
+blocks deletion. Because of the up-to-date rule, if `main` moves after CI passed on a
+feature pull request, that pull request must be updated from `main` and CI must pass
+again on the new head before `ship.yml` can merge it; the rerun triggers `ship.yml` again
+through `workflow_run`. The repository is public (decision D7), so rulesets are available on
 GitHub Free. The ruleset is a required setting, not optional; Jordan applies it right
 after feature 1 merges (the `ci` check must exist before it can be required). The
 `bot-data` branch is excluded from the ruleset so `GITHUB_TOKEN` can force-push it.
@@ -1213,10 +1217,23 @@ Decision Dn answers the former open question Qn.
     endpoint and flags, which are safe to publish. Raw records are never pasted into pull
     requests, tickets, `docs/factory/*`, or chat logs. Manual-check notes report only
     counts and metric or event names.
-  - **Which worker produced a record: open** (section 7.3). Nothing is decided yet.
+  - **Which worker produced a record (decided 2026-11-28).** By time window. Each line of
+    `docs/factory/runs.jsonl` carries `started_at` and `ended_at` (UTC, ISO 8601), as
+    CLAUDE.md now requires. A telemetry record is attributed to the worker whose
+    `[started_at, ended_at]` window contains the record's timestamp. This works because
+    workers normally run one at a time. The launcher does not tag workers (the environment
+    is per process), and no telemetry attribute is relied on to name the worker.
+    Limitation: when two workers run in parallel (the orchestrator sometimes runs a builder
+    and a TPM at once), their windows overlap, and records inside the overlap cannot be
+    attributed by time alone; they are counted as unattributed, not guessed.
 - **D12. Testing roadmap phase 2.** Feature 7, after the MVP (features 1 to 6). It needs a
   second secret, `DISCORD_WEBHOOK_URL_STAGING`, which Jordan adds before that feature
   starts.
+- **D13. "Require branches to be up to date" on the `main` ruleset: on** (applied
+  2026-11-28; was 7.3 item 2, raised by a reviewer warning on ship.yml). `main` only
+  receives a merge result CI has tested. Consequence: if `main` moves first, a feature pull
+  request must be updated from `main` and CI rerun on the new head before `ship.yml` can
+  merge it (section 2.6).
 - **Packages.** requests, pytest-cov, types-requests, and setuptools are approved and added
   to the approved list in docs/standards/python.md (section 5). pyyaml and types-PyYAML
   (dev, tests only, to parse workflow files) were approved later the same day and added the
@@ -1227,25 +1244,10 @@ Decision Dn answers the former open question Qn.
 
 ### 7.3 Open questions for Jordan
 
-All questions from the earlier draft are answered in section 7.2 (the telemetry
-destination is D11). Two factory (not product) questions are open:
-
-1. **Telemetry by worker (D11).** Trade-off: add start and end timestamps to
-   `docs/factory/runs.jsonl` (a CLAUDE.md change) so records can be joined to workers by
-   time window, or accept telemetry per line session only. Claude Code's default
-   attributes may not identify which worker (subagent) produced a record. The environment is per process, so the launcher
-   cannot tag workers. Ticket scaffold/04 records in its pull request which attributes the
-   records actually carry (names only, no values). If none identifies the agent, the
-   candidate fix is to join records to `docs/factory/runs.jsonl` by time window. That works
-   because workers run one at a time, but runs.jsonl would need start and end timestamps,
-   and its fields are defined in CLAUDE.md. That change needs Jordan's decision. It is not
-   part of feature 1. Until then, telemetry is per line session, not per worker.
-2. **"Require branches to be up to date" on the `main` ruleset** (reviewer warning on
-   ship.yml). Trade-off: turning it on guarantees `main` gets exactly the merge result CI
-   tested, but whenever `main` moves first the feature pull request must be updated and CI
-   rerun before `ship.yml` can merge it; leaving it off keeps one-step merges, with a small
-   risk while `ship.yml` is the only thing that moves `main`. The design leaves it off
-   until Jordan decides.
+None. All questions are answered in section 7.2. The two factory questions that were
+last open are decided there: telemetry by worker (D11, "Which worker produced a record":
+time windows from `started_at` and `ended_at` in `docs/factory/runs.jsonl`) and
+"Require branches to be up to date" on the `main` ruleset (D13: on).
 
 ### 7.4 PRD ambiguities and contradictions found (resolutions accepted by Jordan)
 
