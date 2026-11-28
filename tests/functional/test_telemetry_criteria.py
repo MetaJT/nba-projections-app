@@ -1,7 +1,7 @@
 """Validator tests for ticket scaffold/04, one or more per acceptance criterion.
 
-Amended (round 2) for the launcher design. PyYAML is not in pyproject.toml, so the collector
-YAML is read as text. Files are read lazily so a missing file fails its own criterion, not
+Amended (round 2) for the launcher design. The collector YAML is read with yaml.safe_load.
+Files are read lazily so a missing file fails its own criterion, not
 collection. Criteria 1, 2, 10 and 11 are also covered by tests/unit/test_run_claude.py; the
 tests here check them from the outside (loaded by path, and by running the launcher as a
 script against a fake `claude`). Criteria 8 and 9 are MANUAL checks run by Jordan and are not
@@ -9,19 +9,20 @@ automated here.
 """
 
 import ast
-import importlib.util
 import os
 import re
 import shutil
 import subprocess
 import sys
 import tomllib
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from types import ModuleType
+from typing import Any
 from urllib.parse import urlparse
 
 import pytest
+import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 LAUNCHER_PATH = ROOT / "telemetry" / "run_claude.py"
@@ -31,50 +32,31 @@ DOC_PATH = ROOT / "docs" / "ops" / "telemetry.md"
 LOCAL_HOSTS = {"localhost", "127.0.0.1"}
 
 
-def _code(text: str) -> str:
-    """Drop comment-only lines so a commented-out setting cannot satisfy a check."""
-    return "\n".join(ln for ln in text.splitlines() if not ln.lstrip().startswith("#"))
-
-
 def _doc() -> str:
     return DOC_PATH.read_text()
 
 
-def _yaml() -> str:
-    return _code(COLLECTOR_PATH.read_text())
+def _collector() -> dict[str, Any]:
+    parsed = yaml.safe_load(COLLECTOR_PATH.read_text())
+    assert isinstance(parsed, dict)
+    return parsed
 
 
-def _launcher() -> ModuleType:
-    spec = importlib.util.spec_from_file_location("run_claude_under_test", LAUNCHER_PATH)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+def _file_exporter_path() -> str:
+    """The one place that reads the file exporter's path from the parsed collector config."""
+    path = _collector()["exporters"]["file"]["path"]
+    assert isinstance(path, str)
+    return path
 
 
-def _env() -> Mapping[str, str]:
-    env: Mapping[str, str] = _launcher().TELEMETRY_ENV
+def _env(load_launcher: Callable[[], ModuleType]) -> Mapping[str, str]:
+    env: Mapping[str, str] = load_launcher().TELEMETRY_ENV
     return env
 
 
-def _block(text: str, name: str, indent: int) -> str:
-    """Return the body of `name:` at the given indent (until the next line at <= indent)."""
-    lines = text.splitlines()
-    pat = re.compile(rf"^{' ' * indent}{re.escape(name)}:\s*(\S.*)?$")
-    for i, ln in enumerate(lines):
-        if pat.match(ln):
-            body = []
-            for nxt in lines[i + 1 :]:
-                if nxt.strip() and len(nxt) - len(nxt.lstrip()) <= indent:
-                    break
-                body.append(nxt)
-            return "\n".join(body)
-    raise AssertionError(f"block {name!r} not found at indent {indent}")
-
-
 # Criterion 1
-def test_c1_telemetry_env_exact() -> None:
-    assert dict(_env()) == {
+def test_c1_telemetry_env_exact(load_launcher: Callable[[], ModuleType]) -> None:
+    assert dict(_env(load_launcher)) == {
         "CLAUDE_CODE_ENABLE_TELEMETRY": "1",
         "OTEL_METRICS_EXPORTER": "otlp",
         "OTEL_LOGS_EXPORTER": "otlp",
@@ -84,8 +66,10 @@ def test_c1_telemetry_env_exact() -> None:
 
 
 # Criterion 2
-def test_c2_build_env_launcher_wins_adds_nothing_and_does_not_mutate() -> None:
-    mod = _launcher()
+def test_c2_build_env_launcher_wins_adds_nothing_and_does_not_mutate(
+    load_launcher: Callable[[], ModuleType],
+) -> None:
+    mod = load_launcher()
     base = {"PATH": "/usr/bin", "OTEL_METRICS_EXPORTER": "none"}
     result = mod.build_env(base)
     assert isinstance(result, dict)
@@ -95,9 +79,9 @@ def test_c2_build_env_launcher_wins_adds_nothing_and_does_not_mutate() -> None:
 
 
 # Criterion 3
-def test_c3_no_secret_like_keys_or_values() -> None:
+def test_c3_no_secret_like_keys_or_values(load_launcher: Callable[[], ModuleType]) -> None:
     pattern = re.compile(r"TOKEN|KEY|SECRET|HEADERS|Authorization", re.I)
-    for k, v in _env().items():
+    for k, v in _env(load_launcher).items():
         assert not pattern.search(k), k
         assert not pattern.search(v), f"{k}={v}"
 
@@ -122,14 +106,12 @@ def test_c3_launcher_imports_only_stdlib() -> None:
 
 # Criterion 4
 def _receiver_endpoint_and_protocol() -> tuple[str, str]:
-    otlp = _block(_yaml(), "otlp", 2)
-    assert "protocols:" in otlp
-    protocols = _block(otlp, "protocols", 4)
-    found = re.findall(r"^\s{6}(grpc|http):", protocols, re.M)
-    assert len(found) == 1, f"expected exactly one protocol, got {found}"
-    m = re.search(r"endpoint:\s*['\"]?([^\s'\"]+)", protocols)
-    assert m, "receiver has no endpoint"
-    return found[0], m.group(1)
+    protocols = _collector()["receivers"]["otlp"]["protocols"]
+    assert len(protocols) == 1, f"expected exactly one protocol, got {list(protocols)}"
+    ((proto, settings),) = protocols.items()
+    endpoint = settings["endpoint"]
+    assert isinstance(endpoint, str)
+    return proto, endpoint
 
 
 def test_c4_receiver_host_is_local() -> None:
@@ -138,52 +120,39 @@ def test_c4_receiver_host_is_local() -> None:
     assert host in LOCAL_HOSTS
 
 
-def test_c4_receiver_port_and_protocol_match_launcher() -> None:
+def test_c4_receiver_port_and_protocol_match_launcher(
+    load_launcher: Callable[[], ModuleType],
+) -> None:
     proto, endpoint = _receiver_endpoint_and_protocol()
     port = int(endpoint.rpartition(":")[2])
-    url = urlparse(_env()["OTEL_EXPORTER_OTLP_ENDPOINT"])
-    assert port == url.port
-    env_proto = _env()["OTEL_EXPORTER_OTLP_PROTOCOL"]
+    env = _env(load_launcher)
+    assert port == urlparse(env["OTEL_EXPORTER_OTLP_ENDPOINT"]).port
+    env_proto = env["OTEL_EXPORTER_OTLP_PROTOCOL"]
     assert {"grpc": "grpc", "http/protobuf": "http", "http/json": "http"}[env_proto] == proto
 
 
 # Criterion 5
 def test_c5_file_exporter_path_under_telemetry_output() -> None:
-    exporters = _block(_yaml(), "exporters", 0)
-    m = re.search(r"^\s+path:\s*['\"]?([^\s'\"]+)", _block(exporters, "file", 2), re.M)
-    assert m, "file exporter has no path"
-    path = m.group(1)
+    path = _file_exporter_path()
     assert path.startswith("telemetry/output/")
     assert ".." not in path
 
 
 def test_c5_file_is_only_exporter() -> None:
-    exporters = _block(_yaml(), "exporters", 0)
-    assert re.findall(r"^  (\S+?):", exporters, re.M) == ["file"]
+    assert list(_collector()["exporters"]) == ["file"]
 
 
 @pytest.mark.parametrize("pipeline", ["metrics", "logs"])
 def test_c5_pipeline_uses_otlp_receiver_and_file_exporter(pipeline: str) -> None:
-    pipelines = _block(_block(_yaml(), "service", 0), "pipelines", 2)
-    body = _block(pipelines, pipeline, 4)
-    receivers = re.search(r"receivers:\s*\[(.*?)\]", body)
-    exporters = re.search(r"exporters:\s*\[(.*?)\]", body)
-    assert receivers and exporters
-    assert [s.strip() for s in receivers.group(1).split(",")] == ["otlp"]
-    assert [s.strip() for s in exporters.group(1).split(",")] == ["file"]
+    body = _collector()["service"]["pipelines"][pipeline]
+    assert body["receivers"] == ["otlp"]
+    assert body["exporters"] == ["file"]
 
 
 # Criterion 6
-def _configured_output_path() -> str:
-    exporters = _block(_yaml(), "exporters", 0)
-    m = re.search(r"path:\s*(\S+)", _block(exporters, "file", 2))
-    assert m, "file exporter has no path"
-    return m.group(1)
-
-
 def test_c6_output_file_is_gitignored() -> None:
     result = subprocess.run(
-        ["git", "check-ignore", _configured_output_path()],
+        ["git", "check-ignore", _file_exporter_path()],
         cwd=ROOT,
         capture_output=True,
         text=True,
@@ -204,7 +173,7 @@ def test_c7_doc_has_exact_start_command() -> None:
 
 
 def test_c7_doc_names_output_path() -> None:
-    assert _configured_output_path() in _doc()
+    assert _file_exporter_path() in _doc()
 
 
 def test_c7_doc_explains_stop() -> None:

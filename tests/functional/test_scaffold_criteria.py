@@ -42,7 +42,7 @@ def test_criterion_2_dependencies_pinned_and_exact() -> None:
     _assert_pinned(build)
     assert sorted(_name(r) for r in runtime) == ["nba-api", "requests"]
     assert sorted(_name(r) for r in dev) == sorted(
-        ["pytest", "pytest-cov", "ruff", "mypy", "types-requests"]
+        ["pytest", "pytest-cov", "ruff", "mypy", "types-requests", "pyyaml", "types-pyyaml"]
     )
     assert list(data["project"]["optional-dependencies"]) == ["dev"]
 

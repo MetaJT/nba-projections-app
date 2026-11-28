@@ -20,6 +20,8 @@ dev = [
     "ruff==0.17.6",
     "mypy==2.4.1",
     "types-requests==2.33.0.20261030",
+    "pyyaml==6.0.4",
+    "types-PyYAML==6.0.12.20261122",
 ]
 
 [tool.setuptools]
@@ -30,7 +32,9 @@ version = { attr = "nba_bot.__version__" }
 
 [tool.ruff]
 line-length = 100
-extend-exclude = ["docs"]
+
+[tool.ruff.format]
+exclude = ["*.md"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "ANN"]
