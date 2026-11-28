@@ -1,7 +1,7 @@
 # 01: Cleanup: pyyaml in the YAML tests, network block hardening, narrower Ruff exclude
 
 **Feature:** core
-**Status:** todo
+**Status:** merged (PR #7)
 
 > **Cleanup ticket** cut from docs/factory/warnings.md (rows from scaffold/01, scaffold/02,
 > scaffold/03, scaffold/04). It changes test infrastructure and tool config only, before

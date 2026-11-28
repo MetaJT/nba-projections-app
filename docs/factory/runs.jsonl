@@ -28,3 +28,9 @@
 {"ticket": null, "feature": "core", "worker": "tpm", "model": "opus", "round": 1, "result": "passed", "reason": null, "date": "2026-11-28"}
 {"ticket": "07-09 (store)", "feature": "core", "worker": "tpm", "model": "opus", "round": 1, "result": "sent back", "reason": "design underspecifies Store methods for tickets 07-09; 12 questions to architect", "date": "2026-11-28"}
 {"ticket": "07-09 (store)", "feature": "core", "worker": "architect", "model": "opus", "round": 1, "result": "passed", "reason": "answered 12 Store questions and 4 warnings as R1-R11", "date": "2026-11-28"}
+{"ticket": "01-cleanup-test-tooling", "feature": "core", "worker": "builder", "model": "sonnet", "round": 1, "result": "passed", "reason": null, "started_at": "2026-11-28T22:53:45Z", "ended_at": "2026-11-28T22:56:37Z"}
+{"ticket": "01-cleanup-test-tooling", "feature": "core", "worker": "validator", "model": "sonnet", "round": 1, "result": "passed", "reason": null, "started_at": "2026-11-28T22:56:37Z", "ended_at": "2026-11-28T22:59:40Z"}
+{"ticket": "07-11", "feature": "core", "worker": "tpm", "model": "opus", "round": 2, "result": "passed", "reason": null, "started_at": "2026-11-28T22:53:45Z", "ended_at": "2026-11-28T23:00:36Z"}
+{"ticket": "01-cleanup-test-tooling", "feature": "core", "worker": "reviewer", "model": "opus", "round": 1, "result": "sent back", "reason": "test: untyped fixture inside PLUGIN string in test_cleanup_tooling_criteria.py", "started_at": "2026-11-28T22:59:40Z", "ended_at": "2026-11-28T23:01:05Z"}
+{"ticket": "01-cleanup-test-tooling", "feature": "core", "worker": "validator", "model": "sonnet", "round": 2, "result": "passed", "reason": null, "started_at": "2026-11-28T23:01:05Z", "ended_at": "2026-11-28T23:05:43Z"}
+{"ticket": "01-cleanup-test-tooling", "feature": "core", "worker": "reviewer", "model": "opus", "round": 2, "result": "passed", "reason": null, "started_at": "2026-11-28T23:05:43Z", "ended_at": "2026-11-28T23:06:20Z"}
