@@ -116,6 +116,11 @@ tests/
   morning.yml                   daily ingest and eval
   probe.yml                     workflow_dispatch only; runs `probe` against the real sources
 docs/ops/github-settings.md     one-time repository settings Jordan applies by hand
+docs/ops/telemetry.md           starting the local collector; launching sessions with telemetry
+telemetry/
+  run_claude.py                 factory launcher: sets telemetry env, execs `claude` (D11)
+  otel-collector.yaml           local OTLP collector config (file exporter)
+  output/                       collector output, gitignored, never committed
 ```
 
 Python version: **3.12** (local and in Actions).
@@ -997,6 +1002,7 @@ the documented response shape and says so in the pull request.
 | SQLite file corrupted or overwritten on `bot-data`. | Loss of history | Single writer (concurrency group), `--force-with-lease`, daily 14-day artifact backup |
 | A tracked player is traded or the PRD's team list is wrong. | Projection for the wrong game | Team comes from the daily `players` refresh, never from config |
 | Message limits (2000 characters). | Eval rejected by Discord | Formatter length check and a worst-case test |
+| Factory telemetry (D11) only exports when Jordan starts the session through `telemetry/run_claude.py`. The output holds his email and account ids. | Gaps in usage data if a session is started with plain `claude`; personal data exposed if the output is committed or pasted | Launch command documented in docs/ops/telemetry.md; output path gitignored (checked by test); raw records never pasted into PRs, tickets, or factory docs, and notes give only counts and names |
 
 ### 7.2 Decisions (Jordan's answers, 2026-11-28)
 
@@ -1028,10 +1034,49 @@ Decision Dn answers the former open question Qn.
   player-game.
 - **D11. Telemetry (factory, not product).** Destination: a local OpenTelemetry
   collector on Jordan's machine that writes to a file (no hosted backend, no token, no
-  cost). Jordan approves the telemetry ticket editing `.claude/settings.json` to point the
-  agents' telemetry at that local collector. The ticket is unblocked and stays last in
-  feature 1. The collector's output file lives outside the repo (or in a gitignored
-  path) so telemetry is never committed to the public repo.
+  cost). The ticket is unblocked and stays last in feature 1. The collector's output file
+  lives in a gitignored path (`telemetry/output/`) so telemetry is never committed to the
+  public repo.
+  - **Where the telemetry settings live (revised 2026-11-28 after ticket scaffold/04 failed
+    criterion 8).** Not in `.claude/settings.json`. Tested on Jordan's machine: with the
+    variables only in the project settings `env` block, `claude -p` exported nothing; with
+    the same variables in the process environment, the collector received `claude_code.*`
+    metrics and logs. Claude Code reads its telemetry settings from the process
+    environment, not reliably from project settings. The settings therefore live in a
+    committed Python launcher, `telemetry/run_claude.py`, which sets them in the
+    environment and then replaces itself with `claude`. Jordan starts every factory
+    session (the orchestrator) with `python telemetry/run_claude.py [claude args...]`.
+    Workers run as subagents inside that process, or as child processes it starts, so they
+    inherit the environment. One launch covers the whole line.
+  - **Launcher contract** (standard library only; must pass `ruff check`,
+    `ruff format --check`, and `mypy` strict, so `telemetry/run_claude.py` is added to
+    `[tool.mypy] files`):
+    ```python
+    TELEMETRY_ENV: Final[Mapping[str, str]]  # exactly these five keys:
+    #   CLAUDE_CODE_ENABLE_TELEMETRY="1", OTEL_METRICS_EXPORTER="otlp",
+    #   OTEL_LOGS_EXPORTER="otlp", OTEL_EXPORTER_OTLP_PROTOCOL="grpc",
+    #   OTEL_EXPORTER_OTLP_ENDPOINT="http://localhost:4317"
+    def build_env(base: Mapping[str, str]) -> dict[str, str]
+        # returns a copy of base with TELEMETRY_ENV applied on top (the launcher's values win)
+    def main(argv: Sequence[str] | None = None) -> int
+        # os.execvpe("claude", ["claude", *argv], build_env(os.environ));
+        # if `claude` is not on PATH: one line to stderr and return 127
+    ```
+    No other telemetry variables: no headers, tokens, or keys, and no
+    `OTEL_LOG_USER_PROMPTS` or tool-input logging.
+  - **Options rejected.** User settings (`~/.claude/settings.json`): outside the repo, so
+    no one can review it, and it would export telemetry from all of Jordan's projects into
+    this file. A shell profile: the same problem of reaching every project. direnv: an
+    extra tool to install, and it only works in shells that have its hook. Project
+    settings: proven not to work for `-p`. Interactive sessions might behave differently,
+    but that is unproven, and the line must not depend on which mode the orchestrator
+    runs in. `.claude/settings.json` is removed, so there is one source of truth.
+  - **Personal data.** Records carry `user.email`, account and organization ids, and
+    session ids. The output stays local and gitignored. The launcher holds only a localhost
+    endpoint and flags, which are safe to publish. Raw records are never pasted into pull
+    requests, tickets, `docs/factory/*`, or chat logs. Manual-check notes report only
+    counts and metric or event names.
+  - **Which worker produced a record: open** (section 7.3). Nothing is decided yet.
 - **D12. Testing roadmap phase 2.** Feature 7, after the MVP (features 1 to 6). It needs a
   second secret, `DISCORD_WEBHOOK_URL_STAGING`, which Jordan adds before that feature
   starts.
@@ -1045,8 +1090,17 @@ Decision Dn answers the former open question Qn.
 
 ### 7.3 Open questions for Jordan
 
-None. All questions from the earlier draft are answered in section 7.2 (the telemetry
-destination, the last one open, is D11).
+All questions from the earlier draft are answered in section 7.2 (the telemetry
+destination is D11). One factory (not product) question is open:
+
+1. **Telemetry by worker (D11).** Claude Code's default attributes may not identify which
+   worker (subagent) produced a record. The environment is per process, so the launcher
+   cannot tag workers. Ticket scaffold/04 records in its pull request which attributes the
+   records actually carry (names only, no values). If none identifies the agent, the
+   candidate fix is to join records to `docs/factory/runs.jsonl` by time window. That works
+   because workers run one at a time, but runs.jsonl would need start and end timestamps,
+   and its fields are defined in CLAUDE.md. That change needs Jordan's decision. It is not
+   part of feature 1. Until then, telemetry is per line session, not per worker.
 
 ### 7.4 PRD ambiguities and contradictions found (resolutions accepted by Jordan)
 
@@ -1099,10 +1153,11 @@ Goal: the guardrails exist before any bot code.
 - `.github/workflows/ci.yml` (section 2.6).
 - `.github/workflows/ship.yml` (section 2.6) and `docs/ops/github-settings.md`, with the
   `main` ruleset as a required step (D7).
-- Telemetry ticket, last in the feature, unblocked (D11): OpenTelemetry settings in
-  `.claude/settings.json` (edit approved) pointing at a local collector, plus the local
-  collector config that writes to a file outside the repo or in a gitignored path, and a
-  short doc on how Jordan starts the collector.
+- Telemetry ticket, last in the feature, unblocked (D11): the launcher
+  `telemetry/run_claude.py`, which puts the OpenTelemetry settings in the process
+  environment and points them at a local collector (no `.claude/settings.json`). Also the
+  local collector config, which writes to the gitignored `telemetry/output/`, and a short
+  doc on how Jordan starts the collector and launches sessions through the launcher.
 
 Suggested tickets: (1) package, tooling config, conftest, README; (2) ci.yml; (3) ship.yml
 and github-settings doc; (4) telemetry to a local file collector.
