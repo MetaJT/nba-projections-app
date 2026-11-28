@@ -37,7 +37,7 @@ select = ["E", "F", "W", "I", "B", "UP", "ANN"]
 
 [tool.mypy]
 strict = true
-files = ["nba_bot", "tests"]
+files = ["nba_bot", "tests", "telemetry/run_claude.py"]
 
 [[tool.mypy.overrides]]
 module = ["nba_api.*"]
