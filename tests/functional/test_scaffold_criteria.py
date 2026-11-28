@@ -1,5 +1,6 @@
 """Validator tests for ticket scaffold/01, one or more per acceptance criterion."""
 
+import importlib.metadata
 import re
 import socket
 import subprocess
@@ -66,9 +67,35 @@ def test_criterion_3_tool_config() -> None:
 
 
 def test_criterion_3_version_defined_once() -> None:
-    data = _pyproject()
-    assert "version" not in data["project"] or data["project"]["version"]
+    project = _pyproject()["project"]
+    assert "version" in project["dynamic"]
+    assert "version" not in project
+    assert importlib.metadata.version("nba-bot") == nba_bot.__version__
     assert re.fullmatch(r"\d+(\.\d+)*\S*", nba_bot.__version__)
+
+
+def test_criterion_1_package_installed() -> None:
+    result = subprocess.run(
+        [sys.executable, "-c", "import nba_bot"],
+        capture_output=True,
+        text=True,
+        cwd="/",
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert importlib.metadata.version("nba-bot") == nba_bot.__version__
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [["ruff", "check", "."], ["ruff", "format", "--check", "."], ["mypy"]],
+    ids=lambda c: " ".join(c),
+)
+def test_criterion_9_static_gates(cmd: list[str]) -> None:
+    result = subprocess.run(
+        [sys.executable, "-m", *cmd], capture_output=True, text=True, cwd=ROOT, check=False
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
 
 
 def test_criterion_4_version_flag(capsys: pytest.CaptureFixture[str]) -> None:
