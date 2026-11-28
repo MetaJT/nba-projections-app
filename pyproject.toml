@@ -1,0 +1,54 @@
+[build-system]
+requires = ["setuptools==84.2.1"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "nba-bot"
+dynamic = ["version"]
+description = "A private Discord bot that posts statistical projections for NBA players."
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "nba_api==1.12.0",
+    "requests==2.34.2",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest==9.2.0",
+    "pytest-cov==7.1.0",
+    "ruff==0.17.6",
+    "mypy==2.4.1",
+    "types-requests==2.33.0.20261030",
+]
+
+[tool.setuptools]
+packages = ["nba_bot"]
+
+[tool.setuptools.dynamic]
+version = { attr = "nba_bot.__version__" }
+
+[tool.ruff]
+line-length = 100
+extend-exclude = ["docs"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "ANN"]
+
+[tool.mypy]
+strict = true
+files = ["nba_bot", "tests"]
+
+[[tool.mypy.overrides]]
+module = ["nba_api.*"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.coverage.run]
+source = ["nba_bot"]
+branch = true
+
+[tool.coverage.report]
+fail_under = 80
