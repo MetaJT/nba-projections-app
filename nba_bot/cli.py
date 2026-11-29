@@ -7,10 +7,11 @@ import logging
 import os
 import sys
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 
 from nba_bot import __version__
-from nba_bot.clock import SystemClock
+from nba_bot.clock import Clock, SystemClock
 from nba_bot.config import BotConfig, ConfigError, load_config
 from nba_bot.domain import (
     PlayerGameLog,
@@ -20,6 +21,8 @@ from nba_bot.domain import (
     Team,
     TeamSeasonStats,
 )
+from nba_bot.jobs.ingest import DEFAULT_MAX_AGE, run_ingest
+from nba_bot.providers.base import ProviderError, StatsProvider, StatusProvider
 from nba_bot.providers.espn_status_provider import EspnStatusProvider, parse_injuries
 from nba_bot.providers.nba_api_provider import (
     NbaApiStatsProvider,
@@ -30,8 +33,31 @@ from nba_bot.providers.nba_api_provider import (
     parse_teams,
 )
 from nba_bot.seasons import nba_date, season_for
+from nba_bot.storage.base import Store, StoreError
+from nba_bot.storage.sqlite_store import SqliteStore
 
 DEFAULT_CONFIG_PATH = "config/bot.toml"
+
+
+@dataclass
+class Deps:
+    config: BotConfig
+    store: Store
+    stats_provider: StatsProvider
+    status_provider: StatusProvider
+    clock: Clock
+
+
+def build_deps(config: BotConfig) -> Deps:
+    """Build the real dependencies. Opens the store; opens no socket."""
+    clock = SystemClock()
+    return Deps(
+        config=config,
+        store=SqliteStore(config.db_path),
+        stats_provider=NbaApiStatsProvider(),
+        status_provider=EspnStatusProvider(clock),
+        clock=clock,
+    )
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -42,6 +68,8 @@ def _build_parser() -> argparse.ArgumentParser:
     probe.add_argument(
         "--save-dir", type=Path, default=None, help="write each raw response here as JSON"
     )
+    ingest = sub.add_parser("ingest", help="refresh the stored NBA data")
+    ingest.add_argument("--force", action="store_true", help="refresh even if data is fresh")
     return parser
 
 
@@ -126,7 +154,38 @@ def _run_probe(config: BotConfig, save_dir: Path | None) -> int:
     return 1 if failed else 0
 
 
-def main(argv: Sequence[str] | None = None) -> int:
+def _run_ingest(deps: Deps, force: bool) -> int:
+    summary = run_ingest(
+        deps.store,
+        deps.stats_provider,
+        deps.clock,
+        deps.config,
+        None if force else DEFAULT_MAX_AGE,
+    )
+    logging.getLogger("nba_bot.ingest").info(
+        "ingest: skipped=%s games=%d players=%d logs=%d team_stats=%d",
+        summary.skipped,
+        summary.games,
+        summary.players,
+        summary.logs,
+        summary.team_stats,
+    )
+    return 0
+
+
+def _run_job(deps: Deps, force: bool) -> int:
+    try:
+        return _run_ingest(deps, force)
+    except StoreError as exc:
+        print(f"store error: {exc}", file=sys.stderr)
+        return 1
+    except ProviderError as exc:
+        message = str(exc).replace("\r\n", " ").replace("\n", " ").replace("\r", " ")
+        print(f"provider error: {message}", file=sys.stderr)
+        return 1
+
+
+def main(argv: Sequence[str] | None = None, deps: Deps | None = None) -> int:
     """Run the CLI and return an exit code instead of raising SystemExit."""
     parser = _build_parser()
     try:
@@ -138,9 +197,25 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.print_help(sys.stderr)
         return 2
     logging.basicConfig(level=logging.INFO, stream=sys.stdout)
+    if deps is not None:
+        if args.command == "ingest":
+            return _run_job(deps, args.force)
+        return _run_probe(deps.config, args.save_dir)
     try:
         config = load_config(_config_path(), os.environ)
     except ConfigError as exc:
         print(f"config error: {exc}", file=sys.stderr)
         return 2
-    return _run_probe(config, args.save_dir)
+    if args.command == "probe":
+        return _run_probe(config, args.save_dir)
+    try:
+        built = build_deps(config)
+    except StoreError as exc:
+        print(f"store error: {exc}", file=sys.stderr)
+        return 1
+    try:
+        return _run_job(built, args.force)
+    finally:
+        close = getattr(built.store, "close", None)
+        if callable(close):
+            close()
