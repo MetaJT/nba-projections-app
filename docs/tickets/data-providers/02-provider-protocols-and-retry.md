@@ -1,7 +1,7 @@
 # 02: Provider protocols, `ProviderError`, and retry with backoff
 
 **Feature:** data-providers
-**Status:** todo
+**Status:** merged (PR #21)
 
 > Also closes the warnings row core/05 `pyproject.toml:28` (hand-kept
 > `[tool.setuptools] packages` list), because this ticket adds the first new subpackage
