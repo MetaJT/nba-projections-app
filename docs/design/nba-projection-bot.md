@@ -11,6 +11,11 @@ are decided (D11 worker attribution and D13, section 7.2); none are open (7.3). 
 from Jordan merges a feature pull request; section 2.6), and R15 to R18 (section 7.5)
 settle the store-error, naive-datetime, time-zone and rollback rows from the core reviews.
 Both are built in feature 3 (section 8). One new open question is in 7.3.
+**Revised 2026-11-29 (second pass), pending Jordan's sign-off:** R19 to R23 (section 7.5)
+answer the TPM's feature 3 questions Q1 to Q5 (docs/tickets/data-providers/README.md):
+schedule season type, bad provider rows, malformed responses, `EspnStatusProvider` details,
+and `run_ingest` and CLI details. The rules are in sections 4.3, 4.6 and 4.10. One
+confirmation for Jordan is in 7.3 item 2.
 **Source:** docs/PRD.md (v1)
 
 ---
@@ -780,6 +785,81 @@ one call; opponent from `MATCHUP`), `LeagueDashTeamStats` with `measure_type="Ad
 (pace, defensive rating) and `measure_type="Opponent"`, `per_mode="Per100Possessions"`
 (opponent points, rebounds, assists per 100). Each ingest is five network calls.
 
+**Which schedule games are returned** (decision R19, TPM Q1). D9 is enforced in
+`parse_schedule`, so the store only ever holds games the bot may project and
+`plan_pregame` needs no season-type filter:
+
+1. `parse_schedule` returns a game only if its `gameId` starts with `"002"` (regular
+   season). The prefix is a module constant `REGULAR_SEASON_GAME_ID_PREFIX = "002"`. This
+   keeps NBA Cup group games and Cup quarterfinals and semifinals (they are regular-season
+   games with `002` ids) and drops preseason (`001`), All-Star (`003`), playoffs (`004`),
+   play-in (`005`) and the NBA Cup final (`006`).
+2. It also drops a `002` entry whose home or away team id is missing or `0` (a knockout
+   placeholder whose teams are not set yet). A later daily refresh adds the game once the
+   teams are known.
+3. Dropped entries are not logged (they are expected every day). `parse_schedule` never
+   raises because of a season type.
+4. The rule is fixed by D9 and does not read `config.season_type`; `season_type` is passed
+   only to the game-log and team-stats calls (which use `"Regular Season"`).
+
+Testable: a schedule fixture (or a copy of it) holding one entry each with ids
+`001...`, `002...`, `004...`, `005...`, `006...`, plus one `002...` entry with away team
+id `0`, parses to exactly the `002...` entries with both team ids set.
+
+**Bad rows** (decision R20, TPM Q2). A pure `parse_*` function handles data problems in
+otherwise well-formed responses like this:
+
+1. `parse_player_game_logs`, a null (`None`) value in `MIN` or in any of the sixteen stat
+   columns (`PTS` to `PLUS_MINUS`): the row is skipped, and one WARNING is logged per
+   skipped row naming `GAME_ID`, `PLAYER_ID` and the first null column. The other rows are
+   returned. Nulls in columns the design does not store (for example `FG_PCT`) are
+   ignored.
+2. `parse_player_game_logs`, an opponent abbreviation (the text after `" vs. "` or
+   `" @ "` in `MATCHUP`) that is not a key of `teams_by_abbr`, or a `MATCHUP` that contains
+   neither separator: raises `ProviderError` naming the abbreviation or the `MATCHUP` text
+   and the `GAME_ID`. The whole resource fails, so `run_ingest` keeps the stored logs
+   (4.6). An unknown team means the static team list is out of date, which needs a fix,
+   not a silent gap.
+3. `parse_team_stats`, a `TEAM_ID` present in one of the two responses and not the other,
+   a `TEAM_ID` that appears twice in one response, or a null in any column it reads
+   (`GP`, `PACE`, `DEF_RATING`, `OPP_PTS`, `OPP_REB`, `OPP_AST`): raises `ProviderError`
+   naming the team id(s). League averages are the mean over all teams of one snapshot
+   (4.5), so a partial snapshot is worse than none.
+4. A null or missing identity value (`GAME_ID`, `PLAYER_ID`, `TEAM_ID`, `GAME_DATE`,
+   `MATCHUP` in game logs; `gameId`, tip time, team ids in the schedule apart from rule 2 of
+   R19; `PERSON_ID` in players) is a malformed response (R21 below), not a skipped row.
+5. An empty row list (for example game logs or team stats before the regular season starts)
+   is valid and parses to `[]`; it is not an error.
+
+Testable: a copy of the game-log fixture with `PTS` set to `null` in one row parses to
+every other row and logs one WARNING naming that row; a copy with one `MATCHUP` changed to
+`"DEN vs. XYZ"` raises `ProviderError` from `parse_player_game_logs`; a copy of the
+opponent team-stats fixture with one team's row removed raises `ProviderError` from
+`parse_team_stats`.
+
+**Malformed responses** (decision R21, TPM Q3). Every `StatsProvider` method of
+`NbaApiStatsProvider` runs its fetch step inside `with_retries` and its parse step after
+it, outside the retry loop:
+
+1. `retry_on` for the fetch step is `(requests.exceptions.RequestException,
+   json.JSONDecodeError)`. These are retried with backoff and become `ProviderError` after
+   the last attempt (as now).
+2. If the parse step raises `KeyError`, `IndexError`, `TypeError` or `ValueError` (a
+   missing key, result set or header, a value of the wrong type, an unparseable date), the
+   method raises `ProviderError("<method>: malformed response: <exc>")` chained `from` that
+   exception. It is **not retried**: the same response parses the same way, and every
+   extra call raises the block risk (7.1 risk 1).
+3. `ProviderError` raised by a parse function itself (R20 rules 2 and 3) passes through
+   unchanged and is not retried.
+4. So the five `StatsProvider` methods raise only `ProviderError` for any bad or missing
+   data, and `run_ingest`'s per-resource rule (4.6) always applies.
+
+Testable: with `ScheduleLeagueV2` faked to return `{}`, `get_season_schedule` raises
+`ProviderError` whose `__cause__` is a `KeyError`, the fake was constructed exactly once,
+and no backoff sleep was recorded; the same for `CommonAllPlayers` returning a result set
+without the `TEAM_ID` header, for `LeagueGameLog` returning `{"resultSets": []}`, and for
+`LeagueDashTeamStats` returning a body without `resultSets`.
+
 **Retry** (`providers/retry.py`):
 
 ```python
@@ -801,6 +881,69 @@ source's status text to `StatusLevel` with a table kept in the module (`Out` -> 
 `Doubtful` -> DOUBTFUL, `Questionable` and `Day-To-Day` -> QUESTIONABLE,
 `Probable` -> PROBABLE, anything else -> UNKNOWN). The mapping is confirmed against the
 saved fixture.
+
+`EspnStatusProvider` details (decision R22, TPM Q4):
+
+```python
+ESPN_INJURIES_URL: Final = "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/injuries"
+SOURCE: Final = "espn"
+
+class EspnStatusProvider:
+    def __init__(self, clock: Clock, session: requests.Session | None = None,
+                 timeout_s: float = 15.0) -> None: ...   # None -> a new requests.Session()
+    def fetch_injuries(self) -> dict[str, Any]: ...      # one GET; ProviderError on failure
+    def get_statuses(self, players: Sequence[TrackedPlayer], game_date: date) -> dict[int, PlayerStatus]: ...
+
+def parse_injuries(raw: Mapping[str, Any], players: Sequence[TrackedPlayer],
+                   fetched_at: datetime) -> dict[int, PlayerStatus]: ...
+```
+
+1. **Constructor and `fetched_at`.** `fetched_at = clock.now()`, read once per
+   `get_statuses` call, right after `fetch_injuries` returns or raises; every entry of that
+   call carries the same value. `build_deps` passes the same `SystemClock` it puts in
+   `Deps.clock`. The constructor opens no socket.
+2. **`game_date` is not used.** ESPN's list is the current list, not a per-date one. The
+   argument stays in the protocol so a per-date source can replace ESPN without changing
+   callers; a docstring says it is ignored.
+3. **The ESPN shape read.** Top level: an object whose `"injuries"` is a list of team
+   objects; each team object's `"injuries"` is a list of entries. In an entry, the name is
+   `entry["athlete"]["displayName"]` and the status text is `entry["status"]`. The builder
+   confirms these field names against the captured fixture; if they differ, the ticket goes
+   back to the TPM before building.
+4. **`detail`.** Built from `entry["details"]`: the non-empty string values of `side`,
+   `type` and `detail`, in that order, skipping a `side` of `"Not Specified"`, joined with
+   single spaces, then lowercased except the first character (so `Left`, `Ankle`,
+   `Sprain` gives `"Left ankle sprain"`). If `details` is missing or gives no words,
+   `detail` is `None`. `AVAILABLE` and `UNKNOWN`-from-outage entries have `detail` `None`.
+   An unmapped status text still keeps its `detail`.
+5. **What counts as "cannot be reached".** `fetch_injuries` raises `ProviderError`
+   (chained) for any `requests.exceptions.RequestException`, a non-2xx status, or a body
+   that is not JSON. `parse_injuries` raises `ProviderError` if `raw` is not an object or
+   its `"injuries"` is missing or not a list. In all four cases `get_statuses` logs one
+   WARNING and returns every requested player as `UNKNOWN` with `detail` `None`; it never
+   raises. Below the top level, a team object or entry that is not an object, or an entry
+   without a string athlete name, is ignored (it cannot be matched); a matched entry whose
+   status is missing or not a string maps to `UNKNOWN`. `parse_injuries` catches its own
+   `KeyError`, `TypeError`, `AttributeError` and `ValueError` so it raises nothing but
+   `ProviderError`, and `get_statuses` catches only `ProviderError`.
+6. **`source`** is `"espn"` (`SOURCE`) on every entry, including `AVAILABLE` and `UNKNOWN`.
+7. **No retries.** One GET per `get_statuses` call, with `timeout=timeout_s`. An outage
+   already gives a visible "not confirmed" flag (D3), and the call sits inside the posting
+   window, where a backoff loop costs more than it saves.
+8. **Several entries match one player** (for example under two `status_names`): the most
+   severe level wins, in the order `OUT`, `DOUBTFUL`, `QUESTIONABLE`, `PROBABLE`,
+   `UNKNOWN`, and `detail` comes from the winning entry; between entries of the same level
+   the first in document order wins.
+9. **The URL** is `ESPN_INJURIES_URL` above (free, no key), requested with no query
+   parameters. The builder confirms it while capturing fixtures; a different URL or shape
+   sends the ticket back to the TPM.
+
+Testable: a fake session returning status 500, and one returning 200 with the body
+`"not json"` (its `.json()` raises `ValueError`), each give all `UNKNOWN` from
+`get_statuses` and `ProviderError` from `fetch_injuries`; `parse_injuries({"foo": []}, ...)`
+raises `ProviderError`; with a `FixedClock`, every entry's `fetched_at` equals the clock
+time and `source == "espn"`; a fixture copy listing one player as `Questionable` and again
+as `Out` gives `OUT` with the `Out` entry's `detail`.
 
 ### 4.4 Storage (`nba_bot/storage/base.py`)
 
@@ -1049,6 +1192,8 @@ def run_ingest(store: Store, provider: StatsProvider, clock: Clock, config: BotC
 # Team stats are saved with save_team_stats(stats, as_of=nba_date(clock.now(), league_tz),
 # at=clock.now()).
 
+DEFAULT_MAX_AGE: Final = timedelta(hours=24)   # `ingest` without --force, and the pregame guard
+
 # jobs/pregame.py
 def plan_pregame(store: Store, stats_provider: StatsProvider, status_provider: StatusProvider,
                  model: ProjectionModel, clock: Clock, config: BotConfig, run_id: str) -> list[str]: ...
@@ -1085,6 +1230,42 @@ def send_claimed(store: Store, publisher: Publisher, clock: Clock, run_id: str) 
 ```
 
 `StoreError` that escapes a job reaches the CLI, which maps it to exit 1 (4.10, R15).
+
+**`run_ingest` rules** (decision R23, TPM Q5):
+
+1. **Season.** `now = clock.now()` once per call; `season = season_for(nba_date(now,
+   config.league_tz))`. No off-season or early-October special case: in July to September
+   it re-reads the season just finished (unchanged data, free), and in October before
+   opening night the schedule has only `002` games still `scheduled` and the logs and team
+   stats are empty lists, which are valid (R20 rule 5) and are written as nothing.
+2. **Skip check.** With `max_age` not `None`, skipped (no provider call, no store write,
+   `IngestSummary(True, 0, 0, 0, 0)`) only if all four `fetch_log` resources for `season`
+   have a `last_fetched` and `now - last_fetched < max_age` for each.
+3. **Refresh all, not only the stale ones.** When not skipped, every resource is fetched,
+   in this fixed order: teams, schedule, players, game logs, team stats. One coherent
+   snapshot per ingest is simpler to reason about, and the cost is the same five calls.
+4. **Per-resource failure.** Each resource is one step: provider call, store write, then
+   `mark_fetched(resource, now)` (teams have no `fetch_log` entry). On `ProviderError` from
+   a step, that resource's stored data and `fetch_log` entry are unchanged, the error is
+   logged at ERROR naming the resource, and the next resource is attempted. After the last
+   one, if any step failed, the **first** `ProviderError` caught (the same object) is
+   re-raised. `StoreError` is not caught; it stops the ingest at once.
+5. **Summary counts** are the number of items the provider returned for that resource (after
+   the parse rules R19 and R20), not rows written: `games = len(schedule)`, `players =
+   len(players)`, `logs = len(logs)`, `team_stats = len(stats)`. So a same-date team-stats
+   snapshot that `save_team_stats` drops (R3) still counts. A failed resource counts 0.
+   `IngestSummary` is only returned when no step failed (otherwise the error is raised).
+6. **`max_age`.** The `ingest` command passes `DEFAULT_MAX_AGE` (24 hours) without
+   `--force` and `None` with it. `plan_pregame` (feature 5) uses the same constant.
+
+Testable: with `get_players` and `get_team_stats` both raising distinct `ProviderError`s,
+`run_ingest` raises the `get_players` one (`is` the same object), schedule and game logs
+are still written and marked, and two ERROR records were logged; a second forced ingest
+on the same Eastern date (so `save_team_stats` drops every row, R3) still returns
+`team_stats == len(stats)`; at
+`2027-08-15T15:00:00+00:00` the provider is asked for `"2026-27"`; at
+`2027-10-05T15:00:00+00:00` it is asked for `"2027-28"` and empty logs and team stats give
+a summary with `logs == 0` and `team_stats == 0` and no error.
 
 ### 4.7 Messages (`nba_bot/messages.py`)
 
@@ -1204,6 +1385,11 @@ catches only
 Store errors: `main` also catches `StoreError` (which includes `StoreConflictError`) that
 escapes a job, prints `store error: <message>` as one stderr line, and returns 1
 (decision R15). It catches no `sqlite3` exception, because none leaves the store.
+Provider errors (decision R23): `main` catches `ProviderError` that escapes a job, prints
+one stderr line `provider error: <message>` (with any newline in the message replaced by
+a space, so it stays one line), and returns 1. No traceback is printed. Provider messages
+never contain a secret (no provider holds one). This rule is for jobs; `probe` reports
+each failed provider call on its own stderr line and is not changed by it.
 `probe` calls every provider method against the real sources, prints row counts and field
 names, and with `--save-dir` writes the raw responses; it is run by hand or with
 `workflow_dispatch`, never in tests or on a schedule. Logging uses the stdlib `logging`
@@ -1491,8 +1677,8 @@ Decision Dn answers the former open question Qn.
 ### 7.3 Open questions for Jordan
 
 The questions raised before 2026-11-29 are answered in section 7.2 (including D11
-telemetry by worker and D13, the up-to-date rule). One is open, and it does not block
-feature 3:
+telemetry by worker and D13, the up-to-date rule). One is open and one is a confirmation;
+neither blocks feature 3:
 
 1. **A separate GitHub identity for the factory** (raised by D15, risk in 7.1). Workers
    push, open pull requests and comment with Jordan's `gh` login, so `ship.yml` cannot tell
@@ -1501,6 +1687,12 @@ feature 3:
    not Jordan's (a machine user, or a GitHub App), and Jordan's login is used only by him.
    That changes how every worker authenticates, so it is Jordan's call; the design works
    unchanged either way, because guard 2 already names only the owner's login.
+2. **Confirm: the NBA Cup final is not projected** (R19; does not block feature 3). D9
+   names Cup group games as included and does not mention the final. Its stats do not
+   count toward the regular season, it has a `006` game id, and the `"Regular Season"`
+   game log would not contain it, so a projection for it could never be evaluated (it would
+   read as "did not play"). The design therefore drops it. If Jordan wants it projected,
+   that needs a second season type in ingest and eval, a scope change to D9.
 
 ### 7.4 PRD ambiguities and contradictions found (resolutions accepted by Jordan)
 
@@ -1636,6 +1828,40 @@ ticket is cut.
 
 Not part of this revision: the core/08 row on `PRAGMA foreign_keys` stays in
 docs/factory/warnings.md for a later decision.
+
+Added 2026-11-29 to answer the TPM's feature 3 questions Q1 to Q5
+(docs/tickets/data-providers/README.md), pending Jordan's sign-off. They unblock tickets 03,
+04, 05 and 07. All follow the TPM's proposals; additions beyond them are marked "added".
+
+- **R19. Schedule season type** (Q1; 4.3). `parse_schedule` keeps only game ids starting
+  `002`, which matches D9: Cup group and knockout games stay, preseason, play-in, playoffs
+  and the Cup final go. Filtering at parse time keeps every non-projectable game out of the
+  store, so `plan_pregame` needs no extra rule. Added: a `002` entry whose home or away team
+  id is `0` or missing (a knockout placeholder) is dropped until its teams are set. The Cup
+  final is confirmed with Jordan in 7.3 item 2.
+- **R20. Bad rows** (Q2; 4.3). A null in `MIN` or a stored stat skips that game-log row
+  with a WARNING; an unknown opponent abbreviation or a `MATCHUP` without a separator
+  raises `ProviderError` for the whole game-log resource; a team in only one team-stats
+  response raises `ProviderError`. Added: a duplicate `TEAM_ID` or a null in a read
+  team-stats column also raises (league averages need a complete snapshot), null identity
+  columns count as malformed (R21), and empty row lists are valid.
+- **R21. Malformed responses** (Q3; 4.3). Provider methods wrap `KeyError`, `IndexError`,
+  `TypeError` and `ValueError` from the parse step as `ProviderError` chained `from` the
+  original, and do not retry them; only the fetch step is retried. So `run_ingest`'s
+  per-resource rule always applies.
+- **R22. `EspnStatusProvider`** (Q4; 4.3). Constructor `(clock, session=None,
+  timeout_s=15.0)`; `fetched_at = clock.now()` once per call; `game_date` unused; `source`
+  `"espn"`; no retries; a request error, non-2xx, non-JSON body, or wrong top-level shape
+  gives every player `UNKNOWN`; the most severe matching entry wins; the URL as proposed,
+  confirmed at fixture capture. Added (the TPM left it open): `detail` is built from the
+  entry's `details` `side`, `type` and `detail` (for example "Left ankle sprain"), and
+  entry-level oddities below the top level are ignored instead of failing the whole call.
+- **R23. Ingest and CLI** (Q5; 4.6, 4.10). Refresh all resources when not skipped, in a
+  fixed order; summary counts are items returned; no off-season special case;
+  `DEFAULT_MAX_AGE` 24 hours for `ingest` without `--force`; the first `ProviderError` is
+  re-raised after each failure is logged; the CLI prints `provider error: <message>` on one
+  stderr line and exits 1. Added: a `StoreError` stops ingest at once (it is not a
+  per-resource failure).
 
 ---
 
