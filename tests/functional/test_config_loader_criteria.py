@@ -288,5 +288,8 @@ def test_malformed_toml_fails_loudly(tmp_path: Path) -> None:
 
 
 def test_missing_file_fails_loudly(tmp_path: Path) -> None:
-    with pytest.raises(OSError, match="nope.toml"):
-        load_config(tmp_path / "nope.toml", {})
+    missing = tmp_path / "nope.toml"
+    with pytest.raises(ConfigError, match="nope.toml") as info:
+        load_config(missing, {})
+    assert str(missing) in str(info.value)
+    assert isinstance(info.value.__cause__, FileNotFoundError)
