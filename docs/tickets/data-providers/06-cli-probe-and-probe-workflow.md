@@ -1,7 +1,7 @@
 # 06: CLI subcommands begin: `probe`, `main([])` usage rule, `ConfigError` to exit 2, `probe.yml`
 
 **Feature:** data-providers
-**Status:** todo (waits for 03 to 05)
+**Status:** merged (PR #25)
 
 > Also closes the warnings row scaffold/01 `nba_bot/cli.py` (`main([])` behaviour, decided as
 > R9); the row is removed from docs/factory/warnings.md now. The `state` part of R9 (`state`
