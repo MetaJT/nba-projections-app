@@ -1,0 +1,25 @@
+name: Probe
+
+# Manual check that the data sources answer GitHub's runners. workflow_dispatch only runs
+# for workflows on the default branch, so run this from the Actions tab once it is on main.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v7
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install the package
+        run: pip install -e .
+      - name: Probe the data sources
+        run: python -m nba_bot probe
