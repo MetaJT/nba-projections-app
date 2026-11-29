@@ -17,3 +17,4 @@ One entry per ticket, added by the orchestrator when the ticket closes.
 | core/07-store-window-b2b-team-stats | core | yes | 0 | no | None (Jordan pre-approved ticket merges) |
 | core/08-store-statuses-projections-results | core | yes | 0 | no | None (Jordan pre-approved ticket merges) |
 | core/09-store-posts | core | yes | 0 | no | None (Jordan pre-approved ticket merges) |
+| core/10-store-published-results-queries | core | yes | 0 | no | None (Jordan pre-approved ticket merges) |

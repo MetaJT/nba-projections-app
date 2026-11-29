@@ -1,7 +1,7 @@
 # 10: Store queries for published projections and their results
 
 **Feature:** core
-**Status:** todo
+**Status:** merged (PR #16)
 
 ## Goal
 

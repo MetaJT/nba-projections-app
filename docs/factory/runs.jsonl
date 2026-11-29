@@ -65,3 +65,6 @@
 {"ticket": "09-store-posts", "feature": "core", "worker": "builder", "model": "sonnet", "round": 1, "result": "passed", "reason": "CI red only on 2 fragile validator tests from core/08", "started_at": "2026-11-29T00:38:18Z", "ended_at": "2026-11-29T00:41:09Z"}
 {"ticket": "09-store-posts", "feature": "core", "worker": "validator", "model": "sonnet", "round": 1, "result": "passed", "reason": null, "started_at": "2026-11-29T00:41:09Z", "ended_at": "2026-11-29T00:43:50Z"}
 {"ticket": "09-store-posts", "feature": "core", "worker": "reviewer", "model": "opus", "round": 1, "result": "passed", "reason": null, "started_at": "2026-11-29T00:43:50Z", "ended_at": "2026-11-29T00:46:02Z"}
+{"ticket": "10-store-published-results-queries", "feature": "core", "worker": "builder", "model": "sonnet", "round": 1, "result": "passed", "reason": null, "started_at": "2026-11-29T00:47:12Z", "ended_at": "2026-11-29T00:49:18Z"}
+{"ticket": "10-store-published-results-queries", "feature": "core", "worker": "validator", "model": "sonnet", "round": 1, "result": "passed", "reason": null, "started_at": "2026-11-29T00:49:18Z", "ended_at": "2026-11-29T00:51:50Z"}
+{"ticket": "10-store-published-results-queries", "feature": "core", "worker": "reviewer", "model": "opus", "round": 1, "result": "passed", "reason": null, "started_at": "2026-11-29T00:51:50Z", "ended_at": "2026-11-29T00:52:59Z"}
