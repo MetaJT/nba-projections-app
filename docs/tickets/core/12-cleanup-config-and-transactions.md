@@ -1,7 +1,7 @@
 # 12: Cleanup: config failures as `ConfigError`, hidden webhook repr, no-players error, store COMMIT failure
 
 **Feature:** core
-**Status:** todo
+**Status:** merged (PR #18)
 
 > **Cleanup ticket** cut from docs/factory/warnings.md: the four core/04 rows on
 > `nba_bot/config.py` and `config/bot.toml` (decided by the architect as R12, R13 and R14,
