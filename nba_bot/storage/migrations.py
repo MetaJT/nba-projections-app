@@ -121,6 +121,26 @@ MIGRATIONS: list[str] = [
         evaluated_at TEXT NOT NULL
     );
     """,
+    # 5: posts
+    """
+    CREATE TABLE posts (
+        post_key TEXT PRIMARY KEY,
+        kind TEXT NOT NULL,
+        game_id TEXT NULL,
+        player_id INTEGER NULL,
+        eval_date TEXT NULL,
+        projection_id INTEGER NULL,
+        content TEXT NOT NULL,
+        status TEXT NOT NULL,
+        run_id TEXT NOT NULL,
+        claimed_at TEXT NOT NULL,
+        sent_at TEXT NULL,
+        failed_at TEXT NULL,
+        discord_message_id TEXT NULL,
+        error TEXT NULL
+    );
+    CREATE INDEX idx_posts_run_status ON posts (run_id, status);
+    """,
 ]
 
 

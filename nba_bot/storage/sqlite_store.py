@@ -12,13 +12,20 @@ from nba_bot.domain import (
     PlayerGameLog,
     PlayerInfo,
     PlayerStatus,
+    PostKind,
+    PostStatus,
     Projection,
     ScheduledGame,
     StatLine,
     Team,
     TeamSeasonStats,
 )
-from nba_bot.storage.base import ProjectionResult, StoreConflictError, StoredProjection
+from nba_bot.storage.base import (
+    PostRecord,
+    ProjectionResult,
+    StoreConflictError,
+    StoredProjection,
+)
 from nba_bot.storage.migrations import apply_migrations
 
 
@@ -90,6 +97,46 @@ def _projection_from_row(row: tuple[object, ...]) -> StoredProjection:
             details=json.loads(str(v["details_json"])),
         ),
         created_at=_from_text(str(v["created_at"])),
+    )
+
+
+_POST_FIELDS = (
+    "post_key kind game_id player_id eval_date projection_id content status run_id "
+    "claimed_at sent_at failed_at discord_message_id error"
+).split()
+_POST_COLUMNS = ", ".join(_POST_FIELDS)
+_POST_COLUMNS_P = ", ".join(f"p.{f}" for f in _POST_FIELDS)
+
+
+def _opt_text(value: object) -> str | None:
+    return None if value is None else str(value)
+
+
+def _opt_int(value: object) -> int | None:
+    return None if value is None else int(str(value))
+
+
+def _opt_time(value: object) -> datetime | None:
+    return None if value is None else _from_text(str(value))
+
+
+def _post_from_row(row: tuple[object, ...]) -> PostRecord:
+    v: dict[str, object] = dict(zip(_POST_FIELDS, row, strict=True))
+    return PostRecord(
+        post_key=str(v["post_key"]),
+        kind=PostKind(str(v["kind"])),
+        content=str(v["content"]),
+        status=PostStatus(str(v["status"])),
+        run_id=str(v["run_id"]),
+        claimed_at=_from_text(str(v["claimed_at"])),
+        game_id=_opt_text(v["game_id"]),
+        player_id=_opt_int(v["player_id"]),
+        eval_date=None if v["eval_date"] is None else date.fromisoformat(str(v["eval_date"])),
+        projection_id=_opt_int(v["projection_id"]),
+        sent_at=_opt_time(v["sent_at"]),
+        failed_at=_opt_time(v["failed_at"]),
+        discord_message_id=_opt_text(v["discord_message_id"]),
+        error=_opt_text(v["error"]),
     )
 
 
@@ -374,3 +421,97 @@ class SqliteStore:
             raise StoreConflictError(
                 f"result already exists for projection {result.projection_id}"
             ) from exc
+
+    def get_post(self, post_key: str) -> PostRecord | None:
+        row = self._conn.execute(
+            f"SELECT {_POST_COLUMNS} FROM posts WHERE post_key = ?", (post_key,)
+        ).fetchone()
+        return None if row is None else _post_from_row(row)
+
+    def claim_post(self, post: PostRecord) -> bool:
+        if post.status is not PostStatus.CLAIMED:
+            raise ValueError("a post can only be claimed with status 'claimed'")
+        if (
+            post.sent_at is not None
+            or post.failed_at is not None
+            or post.discord_message_id is not None
+            or post.error is not None
+        ):
+            raise ValueError(
+                "a claimed post must not have sent_at, failed_at, message id, or error"
+            )
+        _require_aware(post.claimed_at, "claimed_at")
+        placeholders = ", ".join("?" for _ in _POST_FIELDS)
+        with self._transaction():
+            cur = self._conn.execute(
+                f"INSERT INTO posts ({_POST_COLUMNS}) VALUES ({placeholders}) "
+                "ON CONFLICT(post_key) DO NOTHING",
+                (
+                    post.post_key,
+                    post.kind.value,
+                    post.game_id,
+                    post.player_id,
+                    None if post.eval_date is None else post.eval_date.isoformat(),
+                    post.projection_id,
+                    post.content,
+                    post.status.value,
+                    post.run_id,
+                    _to_text(post.claimed_at),
+                    None,
+                    None,
+                    None,
+                    None,
+                ),
+            )
+            return cur.rowcount == 1
+
+    def claimed_posts(self, run_id: str) -> list[PostRecord]:
+        rows = self._conn.execute(
+            f"SELECT {_POST_COLUMNS} FROM posts WHERE status = ? AND run_id = ? "
+            "ORDER BY claimed_at, post_key",
+            (PostStatus.CLAIMED.value, run_id),
+        ).fetchall()
+        return [_post_from_row(r) for r in rows]
+
+    def abandon_stale_claims(self, current_run_id: str) -> int:
+        with self._transaction():
+            cur = self._conn.execute(
+                "UPDATE posts SET status = ? WHERE status = ? AND run_id != ?",
+                (PostStatus.ABANDONED.value, PostStatus.CLAIMED.value, current_run_id),
+            )
+            return cur.rowcount
+
+    def _finish_post(self, assignments: str, values: tuple[str, ...], post_key: str) -> None:
+        # `assignments` is a fixed SQL fragment from this module, never caller input.
+        with self._transaction():
+            cur = self._conn.execute(
+                f"UPDATE posts SET {assignments} WHERE post_key = ? AND status = ?",
+                (*values, post_key, PostStatus.CLAIMED.value),
+            )
+            if cur.rowcount != 1:
+                raise StoreConflictError(f"post {post_key} does not exist or is not claimed")
+
+    def mark_sent(self, post_key: str, message_id: str, at: datetime) -> None:
+        _require_aware(at, "at")
+        self._finish_post(
+            "status = ?, discord_message_id = ?, sent_at = ?",
+            (PostStatus.SENT.value, message_id, _to_text(at)),
+            post_key,
+        )
+
+    def mark_failed(self, post_key: str, error: str, at: datetime) -> None:
+        _require_aware(at, "at")
+        self._finish_post(
+            "status = ?, error = ?, failed_at = ?",
+            (PostStatus.FAILED.value, error, _to_text(at)),
+            post_key,
+        )
+
+    def sent_pregame_posts_on(self, game_date: date) -> list[PostRecord]:
+        rows = self._conn.execute(
+            f"SELECT {_POST_COLUMNS_P} FROM posts p JOIN games g ON g.game_id = p.game_id "
+            "WHERE p.kind = ? AND p.status = ? AND g.game_date = ? "
+            "ORDER BY g.tipoff_utc, p.post_key",
+            (PostKind.PREGAME.value, PostStatus.SENT.value, game_date.isoformat()),
+        ).fetchall()
+        return [_post_from_row(r) for r in rows]
