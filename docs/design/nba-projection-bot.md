@@ -1035,6 +1035,11 @@ returns 2, like any other usage error; it does not build `Deps` or open the stor
 `--help` and `--version` still print to stdout and return 0. This replaces the scaffold's
 `return 0` for no arguments and is built with the first subcommand in feature 3
 (decision R9).
+Config errors: `main` calls `load_config` before building `Deps` and catches only
+`ConfigError`, which it prints as one stderr line (`config error: <message>`) and returns
+2. `load_config` is the only place that turns file, TOML and time-zone failures into
+`ConfigError` (decision R12), so the CLI never catches `OSError`, `TOMLDecodeError` or
+`ZoneInfoNotFoundError` itself. Built with the first subcommand in feature 3.
 `probe` calls every provider method against the real sources, prints row counts and field
 names, and with `--save-dir` writes the raw responses; it is run by hand or with
 `workflow_dispatch`, never in tests or on a schedule. Logging uses the stdlib `logging`
@@ -1056,13 +1061,38 @@ class BotConfig:
     players: tuple[TrackedPlayer, ...]; league_tz: ZoneInfo; display_tz: ZoneInfo
     season_type: str; window_min: timedelta; window_max: timedelta
     published_model: str; baseline: BaselineConfig
-    db_path: Path; state_branch: str; discord_webhook_url: str | None
+    db_path: Path; state_branch: str
+    discord_webhook_url: str | None = field(repr=False)   # secret, decision R13
 
 def load_config(path: Path, env: Mapping[str, str]) -> BotConfig: ...
 # raises ConfigError on missing keys, weights not summing to 1.0, window_min >= window_max
 # env values that are empty or whitespace-only count as unset (section 3.3, decision R8):
 # DISCORD_WEBHOOK_URL="" -> discord_webhook_url is None; BOT_DB_PATH="" -> the default.
 ```
+
+`ConfigError` is the only exception `load_config` raises for a bad config. Rules:
+
+1. **File, TOML and time-zone failures** (decision R12). Any `OSError` from opening or
+   reading `path` (missing file, a directory, no permission), `tomllib.TOMLDecodeError`,
+   and `zoneinfo.ZoneInfoNotFoundError` or `ValueError` from `ZoneInfo(...)` for
+   `league_timezone` or `display_timezone` are re-raised as `ConfigError` chained with
+   `from exc`. The message names the file path and the cause, for example
+   `config/bot.toml: cannot read file: [Errno 2] No such file or directory`,
+   `config/bot.toml: invalid TOML: ...`, `config/bot.toml: unknown time zone in
+   league_timezone: 'America/Nowhere'`. Testable: for each of the three cases,
+   `load_config` raises `ConfigError`, `str(err)` contains the path, and `err.__cause__`
+   is the original exception. Value types are not checked beyond this (a wrong-typed value
+   may raise another exception); `config/bot.toml` is changed only through reviewed pull
+   requests.
+2. **The webhook URL never appears in a repr** (decision R13). `discord_webhook_url` is
+   declared with `field(repr=False)`, so `repr(config)` and `str(config)` leave it out.
+   No `ConfigError` message includes an environment variable's value. Testable: with
+   `DISCORD_WEBHOOK_URL` set to a sentinel URL, neither `repr(config)` nor `str(config)`
+   contains the sentinel or the text `discord_webhook_url`, and `config.discord_webhook_url`
+   still equals the sentinel.
+3. **At least one tracked player** (decision R14). A missing `[[players]]` block and an
+   empty `players = []` both raise `ConfigError` (`missing config key: players` and
+   `config has no tracked players`). Testable: both cases raise `ConfigError`.
 
 ---
 
@@ -1361,6 +1391,24 @@ details are in sections 3 and 4 where noted.
 - **R11. ship.yml guards** (warnings row, scaffold/03). Added a same-repository guard and a
   check that `pull_requests[0].head.sha` equals the tested `head_sha` (section 2.6, guards 4
   and 5).
+- **R12. Config failures are `ConfigError`** (warnings row, core/04). `load_config`
+  wraps `OSError`, `tomllib.TOMLDecodeError`, and `ZoneInfoNotFoundError`/`ValueError`
+  from `ZoneInfo` into `ConfigError` with the file path and cause, chained `from exc`
+  (4.11 rule 1). The loader knows the path and which key held the bad zone; the CLI
+  would only see a bare exception. So the CLI catches one type and maps it to exit 2
+  (4.10), and other callers (tests, `probe`) get the same contract. Placement: the
+  `load_config` change is a core cleanup ticket; the CLI catch is built in feature 3
+  with the first subcommand.
+- **R13. Webhook URL hidden from repr** (warnings row, core/04). `field(repr=False)` on
+  `BotConfig.discord_webhook_url`, chosen over a masked custom repr because it is one
+  line, keeps the generated repr for every other field, and cannot drift when fields are
+  added. The repo and its Actions logs are public, and feature 3 adds the CLI and logging
+  that could print a config. Placement: core cleanup ticket, which must merge before
+  feature 3 starts (4.11 rule 2).
+- **R14. No tracked players is a config error** (warnings row, core/04). A missing
+  `[[players]]` block or an empty list raises `ConfigError`, because a bot with no
+  players runs green and silently posts nothing, which looks like a healthy quiet day.
+  Placement: same core cleanup ticket (4.11 rule 3).
 - **SQL boundary** (non-blocking note). Section 2.2 now names the `nba_bot/storage/`
   package as the SQL boundary (`migrations.py` for schema, `sqlite_store.py` for
   queries), matching 3.1 and tickets 05 and 06.
@@ -1409,6 +1457,11 @@ and github-settings doc; (4) telemetry to a local file collector.
   there (decisions R1 to R6).
 - `Projection` added to `domain.py` (decision R7) by the ticket that stores projections.
 - The empty-environment-variable rule in `config.py` (decision R8).
+- Config hardening from the core/04 review, as one cleanup ticket in this feature (the
+  TPM places it; it must merge before feature 3 starts): `load_config` wraps file, TOML and
+  time-zone failures in `ConfigError` (R12), `discord_webhook_url` is left out of the repr
+  (R13), and a missing or empty `players` raises `ConfigError` (R14). The same ticket may
+  restore the `(decision D4/D6/D9)` references in the `config/bot.toml` comments.
 
 Suggested tickets: (1) domain, clock, seasons; (2) config loader and bot.toml;
 (3) migrations and store for reference data, schedule, logs, team stats, fetch_log;
@@ -1424,7 +1477,8 @@ and `abandon_stale_claims`).
   Jordan from Actions to confirm stats.nba.com is reachable from GitHub's IPs (risk 1).
 - `providers/espn_status_provider.py` and its fixtures (ESPN source approved, D1).
 - `jobs/ingest.py` and the `ingest` CLI command, with the no-subcommand rule for
-  `main([])` (decision R9).
+  `main([])` (decision R9) and the `ConfigError` to exit 2 mapping in `main` (4.10,
+  decision R12).
 - Factory hardening carried from the feature 1 warnings, as cleanup tickets (the TPM
   places them): the launcher changes in decision R10 and the ship.yml guards in R11.
 
