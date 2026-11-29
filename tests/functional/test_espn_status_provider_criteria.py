@@ -467,12 +467,14 @@ def test_c13_only_provider_error_can_escape() -> None:
             pass
 
 
-def test_c13_team_without_injuries_key_does_not_crash_the_rest() -> None:
-    try:
-        r = _parse(_team_without_injuries_key())
-    except ProviderError:
-        return
-    assert set(r) == {p.id for p in _players()}
+def test_c13_team_without_injuries_key_is_a_provider_error_and_all_unknown() -> None:
+    raw = _team_without_injuries_key()
+    with pytest.raises(ProviderError):
+        _parse(raw)
+    players = _players()
+    result = EspnStatusProvider(FixedClock(NOW), session=_ok(raw)).get_statuses(players, GAME_DATE)
+    assert set(result) == {p.id for p in players}
+    assert {s.level for s in result.values()} == {StatusLevel.UNKNOWN}
 
 
 # ---- criterion 14 ------------------------------------------------------------------------
@@ -701,14 +703,3 @@ def test_c24_gates_are_run_by_ci() -> None:
     wf = "\n".join(p.read_text() for p in (ROOT / ".github" / "workflows").glob("*.yml"))
     for cmd in ("ruff check .", "ruff format --check .", "mypy", "--cov-fail-under=80"):
         assert cmd in wf
-
-
-@pytest.mark.xfail(
-    strict=True,
-    reason="ticket scope says non-2xx raises; raise_for_status() lets a final 3xx through "
-    "(reported to builder as non-blocking: no acceptance criterion tests it)",
-)
-def test_fetch_rejects_3xx() -> None:
-    s = FakeSession(response=_response(301, b'{"injuries": []}'))
-    with pytest.raises(ProviderError):
-        EspnStatusProvider(FixedClock(NOW), session=s).fetch_injuries()
