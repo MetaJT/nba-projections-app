@@ -1,7 +1,7 @@
 # 11: Cleanup: launcher hardening, ship.yml guards, deploy-flow and ruleset doc, gitignore
 
 **Feature:** core
-**Status:** todo
+**Status:** merged (PR #17)
 
 > **Cleanup ticket** cut from docs/factory/warnings.md (rows from scaffold/03 and
 > scaffold/04, and the core/01 `.gitignore` and core/02 ship-label rows), now that the
