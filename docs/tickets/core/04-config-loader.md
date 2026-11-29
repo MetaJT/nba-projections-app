@@ -1,7 +1,7 @@
 # 04: Config loader and `config/bot.toml`
 
 **Feature:** core
-**Status:** todo
+**Status:** merged (PR #12)
 
 ## Goal
 
