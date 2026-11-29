@@ -281,20 +281,36 @@ def test_config_errors_do_not_leak_env(tmp_path: Path) -> None:
         "BOT_CONFIG_PATH": "SENT-cfg",
         "BOT_STATE_BRANCH": "SENT-branch",
     }
-    text = BOT_TOML.read_text(encoding="utf-8")
-    paths = [
-        tmp_path / "nope.toml",
-        _write(tmp_path, "league_timezone = "),
-        _copy_with(tmp_path, '"America/New_York"', '"America/Nowhere"'),
-        _copy_with(tmp_path, "[model]", "[nomodel]"),
-        _copy_with(tmp_path, "last5 = 0.5", "last5 = 0.4"),
-        _copy_with(tmp_path, "window_min_minutes = 45", "window_min_minutes = 90"),
+    cases = [
+        ("America/Nowhere", '"America/New_York"', '"America/Nowhere"'),
+        ("nomodel", "[model]", "[nomodel]"),
+        ("weights", "last5 = 0.5", "last5 = 0.4"),
+        ("window", "window_min_minutes = 45", "window_min_minutes = 90"),
     ]
+    paths = [tmp_path / "nope.toml"]
+    for name, old, new in cases:
+        (tmp_path / name).mkdir(parents=True, exist_ok=True)
+        paths.append(_copy_with(tmp_path / name, old, new))
+    (tmp_path / "bad").mkdir()
+    paths.append(_write(tmp_path / "bad", "league_timezone = "))
     for path in paths:
         with pytest.raises(ConfigError) as ei:
             load_config(path, env)
         assert "SENT-" not in str(ei.value)
-    assert text  # sanity
+
+
+@pytest.mark.parametrize("key", ["league_timezone", "display_timezone"])
+@pytest.mark.parametrize("bad", ["America", "US"])
+def test_oserror_from_zoneinfo_is_config_error(tmp_path: Path, key: str, bad: str) -> None:
+    text = BOT_TOML.read_text(encoding="utf-8")
+    line = next(ln for ln in text.splitlines() if ln.startswith(key))
+    path = _write(tmp_path, text.replace(line, f'{key} = "{bad}"', 1))
+    with pytest.raises(ConfigError) as ei:
+        load_config(path, {})
+    assert str(path) in str(ei.value)
+    assert key in str(ei.value)
+    assert bad in str(ei.value)
+    assert isinstance(ei.value.__cause__, OSError)
 
 
 def test_missing_players_key(tmp_path: Path) -> None:

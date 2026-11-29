@@ -1,11 +1,13 @@
 """SQLite implementation of the Store protocol."""
 
+import functools
 import json
 import sqlite3
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from datetime import UTC, date, datetime
 from pathlib import Path
+from typing import Concatenate
 
 from nba_bot.domain import (
     GameStatus,
@@ -25,11 +27,19 @@ from nba_bot.storage.base import (
     ProjectionResult,
     StoreConflictError,
     StoredProjection,
+    StoreError,
 )
 from nba_bot.storage.migrations import apply_migrations
 
 
-def _to_text(at: datetime) -> str:
+def _require_aware(value: datetime, name: str) -> None:
+    if value.tzinfo is None or value.utcoffset() is None:
+        raise ValueError(f"{name} must be timezone-aware")
+
+
+def _to_text(at: datetime, name: str) -> str:
+    """Return `at` as UTC ISO text (`+00:00`); every write and compare goes through here."""
+    _require_aware(at, name)
     return at.astimezone(UTC).isoformat()
 
 
@@ -61,11 +71,6 @@ _STATS_FIELDS = (
     "season team_id as_of_date games_played pace def_rating "
     "opp_pts_per100 opp_reb_per100 opp_ast_per100 saved_at"
 ).split()
-
-
-def _require_aware(value: datetime, name: str) -> None:
-    if value.tzinfo is None or value.utcoffset() is None:
-        raise ValueError(f"{name} must be timezone-aware")
 
 
 def _log_from_row(row: tuple[object, ...]) -> PlayerGameLog:
@@ -173,16 +178,36 @@ def _post_from_row(row: tuple[object, ...]) -> PostRecord:
     )
 
 
+def _store_errors[**P, R](
+    method: Callable[Concatenate["SqliteStore", P], R],
+) -> Callable[Concatenate["SqliteStore", P], R]:
+    """Turn any sqlite3.Error leaving a Store method into StoreError, keeping the cause."""
+
+    @functools.wraps(method)
+    def wrapper(self: "SqliteStore", *args: P.args, **kwargs: P.kwargs) -> R:
+        try:
+            return method(self, *args, **kwargs)
+        except sqlite3.Error as exc:
+            raise StoreError(f"{method.__name__}: {exc}") from exc
+
+    return wrapper  # type: ignore[return-value]
+
+
 class SqliteStore:
     def __init__(self, path: Path | str) -> None:
-        # A write waits up to 5 seconds for a lock before failing.
-        self._conn = sqlite3.connect(str(path), isolation_level=None, timeout=5.0)
+        try:
+            # A write waits up to 5 seconds for a lock before failing.
+            self._conn = sqlite3.connect(str(path), isolation_level=None, timeout=5.0)
+        except sqlite3.Error as exc:
+            raise StoreError(f"SqliteStore: {exc}") from exc
         try:
             apply_migrations(self._conn)
-        except BaseException:
+        except BaseException as exc:
             if self._conn.in_transaction:
                 self._conn.rollback()
             self._conn.close()
+            if isinstance(exc, sqlite3.Error):
+                raise StoreError(f"SqliteStore: {exc}") from exc
             raise
 
     @contextmanager
@@ -192,12 +217,17 @@ class SqliteStore:
             yield
             self._conn.execute("COMMIT")
         except BaseException:
-            self._conn.execute("ROLLBACK")
+            # The transaction may already be over (for example a failed COMMIT); a second
+            # ROLLBACK would then replace the original error.
+            if self._conn.in_transaction:
+                self._conn.execute("ROLLBACK")
             raise
 
+    @_store_errors
     def close(self) -> None:
         self._conn.close()
 
+    @_store_errors
     def upsert_teams(self, teams: Sequence[Team]) -> None:
         with self._transaction():
             self._conn.executemany(
@@ -206,14 +236,16 @@ class SqliteStore:
                 [(t.team_id, t.abbr, t.name) for t in teams],
             )
 
+    @_store_errors
     def get_team(self, team_id: int) -> Team | None:
         row = self._conn.execute(
             "SELECT team_id, abbr, name FROM teams WHERE team_id = ?", (team_id,)
         ).fetchone()
         return None if row is None else Team(row[0], row[1], row[2])
 
+    @_store_errors
     def upsert_players(self, players: Sequence[PlayerInfo], at: datetime) -> None:
-        stamp = _to_text(at)
+        stamp = _to_text(at, "at")
         with self._transaction():
             self._conn.executemany(
                 "INSERT INTO players (player_id, full_name, team_id, updated_at) "
@@ -223,6 +255,7 @@ class SqliteStore:
                 [(p.player_id, p.full_name, p.team_id, stamp) for p in players],
             )
 
+    @_store_errors
     def get_player(self, player_id: int) -> PlayerInfo | None:
         row = self._conn.execute(
             "SELECT player_id, full_name, team_id FROM players WHERE player_id = ?",
@@ -230,22 +263,38 @@ class SqliteStore:
         ).fetchone()
         return None if row is None else PlayerInfo(row[0], row[1], row[2])
 
+    @_store_errors
     def last_fetched(self, resource: str) -> datetime | None:
         row = self._conn.execute(
             "SELECT fetched_at FROM fetch_log WHERE resource = ?", (resource,)
         ).fetchone()
         return None if row is None else _from_text(row[0])
 
+    @_store_errors
     def mark_fetched(self, resource: str, at: datetime) -> None:
         with self._transaction():
             self._conn.execute(
                 "INSERT INTO fetch_log (resource, fetched_at) VALUES (?, ?) "
                 "ON CONFLICT(resource) DO UPDATE SET fetched_at = excluded.fetched_at",
-                (resource, _to_text(at)),
+                (resource, _to_text(at, "at")),
             )
 
+    @_store_errors
     def upsert_games(self, games: Sequence[ScheduledGame], at: datetime) -> None:
-        stamp = _to_text(at)
+        stamp = _to_text(at, "at")
+        rows = [
+            (
+                g.game_id,
+                g.season,
+                g.game_date.isoformat(),
+                _to_text(g.tipoff_utc, "tipoff_utc"),
+                g.home_team_id,
+                g.away_team_id,
+                g.status.value,
+                stamp,
+            )
+            for g in games
+        ]
         with self._transaction():
             self._conn.executemany(
                 f"INSERT INTO games ({_GAME_COLUMNS}, updated_at) "
@@ -254,27 +303,17 @@ class SqliteStore:
                 "tipoff_utc = excluded.tipoff_utc, home_team_id = excluded.home_team_id, "
                 "away_team_id = excluded.away_team_id, status = excluded.status, "
                 "updated_at = excluded.updated_at",
-                [
-                    (
-                        g.game_id,
-                        g.season,
-                        g.game_date.isoformat(),
-                        _to_text(g.tipoff_utc),
-                        g.home_team_id,
-                        g.away_team_id,
-                        g.status.value,
-                        stamp,
-                    )
-                    for g in games
-                ],
+                rows,
             )
 
+    @_store_errors
     def get_game(self, game_id: str) -> ScheduledGame | None:
         row = self._conn.execute(
             f"SELECT {_GAME_COLUMNS} FROM games WHERE game_id = ?", (game_id,)
         ).fetchone()
         return None if row is None else _game_from_row(row)
 
+    @_store_errors
     def games_on(self, game_date: date) -> list[ScheduledGame]:
         rows = self._conn.execute(
             f"SELECT {_GAME_COLUMNS} FROM games WHERE game_date = ? ORDER BY tipoff_utc, game_id",
@@ -282,16 +321,18 @@ class SqliteStore:
         ).fetchall()
         return [_game_from_row(r) for r in rows]
 
+    @_store_errors
     def games_tipping_between(self, start_utc: datetime, end_utc: datetime) -> list[ScheduledGame]:
-        _require_aware(start_utc, "start_utc")
-        _require_aware(end_utc, "end_utc")
+        start, end = _to_text(start_utc, "start_utc"), _to_text(end_utc, "end_utc")
+        # ISO-text comparison is correct only because every write goes through _to_text.
         rows = self._conn.execute(
             f"SELECT {_GAME_COLUMNS} FROM games WHERE tipoff_utc >= ? AND tipoff_utc < ? "
             "ORDER BY tipoff_utc, game_id",
-            (_to_text(start_utc), _to_text(end_utc)),
+            (start, end),
         ).fetchall()
         return [_game_from_row(r) for r in rows]
 
+    @_store_errors
     def team_played_on(self, team_id: int, game_date: date) -> bool:
         row = self._conn.execute(
             "SELECT 1 FROM games WHERE game_date = ? AND status != ? "
@@ -300,8 +341,9 @@ class SqliteStore:
         ).fetchone()
         return row is not None
 
+    @_store_errors
     def save_team_stats(self, stats: Sequence[TeamSeasonStats], as_of: date, at: datetime) -> None:
-        stamp = _to_text(at)
+        stamp = _to_text(at, "at")
         placeholders = ", ".join("?" for _ in _STATS_FIELDS)
         rows = [
             (
@@ -325,6 +367,7 @@ class SqliteStore:
                 rows,
             )
 
+    @_store_errors
     def team_stats_as_of(self, season: str, on_or_before: date) -> dict[int, TeamSeasonStats]:
         rows = self._conn.execute(
             "SELECT t.team_id, t.season, t.games_played, t.pace, t.def_rating, "
@@ -336,6 +379,7 @@ class SqliteStore:
         ).fetchall()
         return {r[0]: TeamSeasonStats(*r) for r in rows}
 
+    @_store_errors
     def upsert_player_game_logs(self, logs: Sequence[PlayerGameLog]) -> None:
         placeholders = ", ".join("?" for _ in _LOG_FIELDS)
         updates = ", ".join(
@@ -354,6 +398,7 @@ class SqliteStore:
                 rows,
             )
 
+    @_store_errors
     def player_logs_before(self, player_id: int, season: str, before: date) -> list[PlayerGameLog]:
         rows = self._conn.execute(
             f"SELECT {_LOG_COLUMNS} FROM player_game_logs "
@@ -363,6 +408,7 @@ class SqliteStore:
         ).fetchall()
         return [_log_from_row(r) for r in rows]
 
+    @_store_errors
     def get_game_log(self, game_id: str, player_id: int) -> PlayerGameLog | None:
         row = self._conn.execute(
             f"SELECT {_LOG_COLUMNS} FROM player_game_logs WHERE game_id = ? AND player_id = ?",
@@ -370,7 +416,9 @@ class SqliteStore:
         ).fetchone()
         return None if row is None else _log_from_row(row)
 
+    @_store_errors
     def record_status(self, game_id: str, status: PlayerStatus) -> None:
+        fetched_at = _to_text(status.fetched_at, "fetched_at")
         with self._transaction():
             self._conn.execute(
                 "INSERT INTO player_status_snapshots "
@@ -382,40 +430,45 @@ class SqliteStore:
                     status.level.value,
                     status.detail,
                     status.source,
-                    _to_text(status.fetched_at),
+                    fetched_at,
                 ),
             )
 
+    @_store_errors
     def save_projection(self, projection: Projection, at: datetime) -> int:
-        _require_aware(at, "at")
-        try:
-            with self._transaction():
-                cur = self._conn.execute(
-                    "INSERT INTO projections (game_id, player_id, model_name, model_version, "
-                    "pts, reb, ast, expected_minutes, details_json, created_at) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    (
-                        projection.game_id,
-                        projection.player_id,
-                        projection.model_name,
-                        projection.model_version,
-                        projection.stats.pts,
-                        projection.stats.reb,
-                        projection.stats.ast,
-                        projection.expected_minutes,
-                        json.dumps(projection.details, sort_keys=True),
-                        _to_text(at),
-                    ),
+        created = _to_text(at, "at")
+        with self._transaction():
+            dup = self._conn.execute(
+                "SELECT 1 FROM projections WHERE game_id = ? AND player_id = ? AND model_name = ?",
+                (projection.game_id, projection.player_id, projection.model_name),
+            ).fetchone()
+            if dup is not None:
+                raise StoreConflictError(
+                    f"projection already exists for game {projection.game_id}, "
+                    f"player {projection.player_id}, model {projection.model_name}"
                 )
-                projection_id = cur.lastrowid
-        except sqlite3.IntegrityError as exc:
-            raise StoreConflictError(
-                f"projection already exists for game {projection.game_id}, "
-                f"player {projection.player_id}, model {projection.model_name}"
-            ) from exc
+            cur = self._conn.execute(
+                "INSERT INTO projections (game_id, player_id, model_name, model_version, "
+                "pts, reb, ast, expected_minutes, details_json, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    projection.game_id,
+                    projection.player_id,
+                    projection.model_name,
+                    projection.model_version,
+                    projection.stats.pts,
+                    projection.stats.reb,
+                    projection.stats.ast,
+                    projection.expected_minutes,
+                    json.dumps(projection.details, sort_keys=True),
+                    created,
+                ),
+            )
+            projection_id = cur.lastrowid
         assert projection_id is not None
         return projection_id
 
+    @_store_errors
     def get_projection(self, projection_id: int) -> StoredProjection | None:
         row = self._conn.execute(
             f"SELECT {_PROJECTION_COLUMNS} FROM projections WHERE projection_id = ?",
@@ -423,6 +476,7 @@ class SqliteStore:
         ).fetchone()
         return None if row is None else _projection_from_row(row)
 
+    @_store_errors
     def projections_missing_results(self, model_name: str) -> list[StoredProjection]:
         cols = ", ".join(f"p.{f}" for f in _PROJECTION_FIELDS)
         rows = self._conn.execute(
@@ -435,6 +489,7 @@ class SqliteStore:
         ).fetchall()
         return [_projection_from_row(r) for r in rows]
 
+    @_store_errors
     def season_results(
         self, season: str, model_name: str, player_id: int, through: date
     ) -> list[ProjectionResult]:
@@ -457,45 +512,51 @@ class SqliteStore:
         ).fetchall()
         return [_result_from_row(r) for r in rows]
 
+    @_store_errors
     def save_result(self, result: ProjectionResult) -> None:
-        _require_aware(result.evaluated_at, "evaluated_at")
+        evaluated = _to_text(result.evaluated_at, "evaluated_at")
         actual, error = result.actual, result.error
-        try:
-            with self._transaction():
-                exists = self._conn.execute(
-                    "SELECT 1 FROM projections WHERE projection_id = ?",
-                    (result.projection_id,),
-                ).fetchone()
-                if exists is None:
-                    raise StoreConflictError(f"no projection {result.projection_id}")
-                self._conn.execute(
-                    "INSERT INTO projection_results (projection_id, did_play, actual_minutes, "
-                    "actual_pts, actual_reb, actual_ast, err_pts, err_reb, err_ast, "
-                    "evaluated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    (
-                        result.projection_id,
-                        1 if result.did_play else 0,
-                        result.actual_minutes,
-                        None if actual is None else actual.pts,
-                        None if actual is None else actual.reb,
-                        None if actual is None else actual.ast,
-                        None if error is None else error.pts,
-                        None if error is None else error.reb,
-                        None if error is None else error.ast,
-                        _to_text(result.evaluated_at),
-                    ),
+        with self._transaction():
+            exists = self._conn.execute(
+                "SELECT 1 FROM projections WHERE projection_id = ?",
+                (result.projection_id,),
+            ).fetchone()
+            if exists is None:
+                raise StoreConflictError(f"no projection {result.projection_id}")
+            saved = self._conn.execute(
+                "SELECT 1 FROM projection_results WHERE projection_id = ?",
+                (result.projection_id,),
+            ).fetchone()
+            if saved is not None:
+                raise StoreConflictError(
+                    f"result already exists for projection {result.projection_id}"
                 )
-        except sqlite3.IntegrityError as exc:
-            raise StoreConflictError(
-                f"result already exists for projection {result.projection_id}"
-            ) from exc
+            self._conn.execute(
+                "INSERT INTO projection_results (projection_id, did_play, actual_minutes, "
+                "actual_pts, actual_reb, actual_ast, err_pts, err_reb, err_ast, "
+                "evaluated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    result.projection_id,
+                    result.did_play,
+                    result.actual_minutes,
+                    None if actual is None else actual.pts,
+                    None if actual is None else actual.reb,
+                    None if actual is None else actual.ast,
+                    None if error is None else error.pts,
+                    None if error is None else error.reb,
+                    None if error is None else error.ast,
+                    evaluated,
+                ),
+            )
 
+    @_store_errors
     def get_post(self, post_key: str) -> PostRecord | None:
         row = self._conn.execute(
             f"SELECT {_POST_COLUMNS} FROM posts WHERE post_key = ?", (post_key,)
         ).fetchone()
         return None if row is None else _post_from_row(row)
 
+    @_store_errors
     def claim_post(self, post: PostRecord) -> bool:
         if post.status is not PostStatus.CLAIMED:
             raise ValueError("a post can only be claimed with status 'claimed'")
@@ -508,7 +569,7 @@ class SqliteStore:
             raise ValueError(
                 "a claimed post must not have sent_at, failed_at, message id, or error"
             )
-        _require_aware(post.claimed_at, "claimed_at")
+        claimed = _to_text(post.claimed_at, "claimed_at")
         placeholders = ", ".join("?" for _ in _POST_FIELDS)
         with self._transaction():
             cur = self._conn.execute(
@@ -524,7 +585,7 @@ class SqliteStore:
                     post.content,
                     post.status.value,
                     post.run_id,
-                    _to_text(post.claimed_at),
+                    claimed,
                     None,
                     None,
                     None,
@@ -533,6 +594,7 @@ class SqliteStore:
             )
             return cur.rowcount == 1
 
+    @_store_errors
     def claimed_posts(self, run_id: str) -> list[PostRecord]:
         rows = self._conn.execute(
             f"SELECT {_POST_COLUMNS} FROM posts WHERE status = ? AND run_id = ? "
@@ -541,6 +603,7 @@ class SqliteStore:
         ).fetchall()
         return [_post_from_row(r) for r in rows]
 
+    @_store_errors
     def abandon_stale_claims(self, current_run_id: str) -> int:
         with self._transaction():
             cur = self._conn.execute(
@@ -559,22 +622,23 @@ class SqliteStore:
             if cur.rowcount != 1:
                 raise StoreConflictError(f"post {post_key} does not exist or is not claimed")
 
+    @_store_errors
     def mark_sent(self, post_key: str, message_id: str, at: datetime) -> None:
-        _require_aware(at, "at")
         self._finish_post(
             "status = ?, discord_message_id = ?, sent_at = ?",
-            (PostStatus.SENT.value, message_id, _to_text(at)),
+            (PostStatus.SENT.value, message_id, _to_text(at, "at")),
             post_key,
         )
 
+    @_store_errors
     def mark_failed(self, post_key: str, error: str, at: datetime) -> None:
-        _require_aware(at, "at")
         self._finish_post(
             "status = ?, error = ?, failed_at = ?",
-            (PostStatus.FAILED.value, error, _to_text(at)),
+            (PostStatus.FAILED.value, error, _to_text(at, "at")),
             post_key,
         )
 
+    @_store_errors
     def sent_pregame_posts_on(self, game_date: date) -> list[PostRecord]:
         rows = self._conn.execute(
             f"SELECT {_POST_COLUMNS_P} FROM posts p JOIN games g ON g.game_id = p.game_id "

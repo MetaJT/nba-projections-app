@@ -18,7 +18,7 @@ from typing import Any
 import pytest
 
 from nba_bot.domain import GameStatus, PlayerGameLog, ScheduledGame, Team
-from nba_bot.storage.base import Store
+from nba_bot.storage.base import Store, StoreError
 from nba_bot.storage.migrations import MIGRATIONS
 from nba_bot.storage.sqlite_store import SqliteStore
 
@@ -495,9 +495,9 @@ def _bad_log(game_id: str, player_id: int = PID) -> PlayerGameLog:
 def test_design_4_4_game_batch_with_bad_later_row_is_atomic(db: Path) -> None:
     store = SqliteStore(db)
     store.upsert_games([_game("A")], AT)
-    with pytest.raises(sqlite3.Error):
+    with pytest.raises(StoreError):
         store.upsert_games([_game("B"), _bad_game("C")], LATER)
-    with pytest.raises(sqlite3.Error):
+    with pytest.raises(StoreError):
         store.upsert_games([_game("A", status=GameStatus.FINAL), _bad_game("D")], LATER)
     assert _query(db, "SELECT game_id, status, updated_at FROM games") == [
         ("A", "scheduled", "2026-11-28T00:30:00+00:00")
@@ -510,9 +510,9 @@ def test_design_4_4_game_batch_with_bad_later_row_is_atomic(db: Path) -> None:
 def test_design_4_4_log_batch_with_bad_later_row_is_atomic(db: Path) -> None:
     store = SqliteStore(db)
     store.upsert_player_game_logs([_log("A", pts=10)])
-    with pytest.raises(sqlite3.Error):
+    with pytest.raises(StoreError):
         store.upsert_player_game_logs([_log("B"), _bad_log("C")])
-    with pytest.raises(sqlite3.Error):
+    with pytest.raises(StoreError):
         store.upsert_player_game_logs([_log("A", pts=99), _bad_log("D")])
     assert _query(db, "SELECT game_id, pts FROM player_game_logs") == [("A", 10)]
     store.upsert_player_game_logs([_log("B")])  # still usable

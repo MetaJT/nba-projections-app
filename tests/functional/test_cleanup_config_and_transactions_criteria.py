@@ -20,7 +20,7 @@ import pytest
 
 from nba_bot.config import BotConfig, ConfigError, load_config
 from nba_bot.domain import PostKind, PostStatus, Team
-from nba_bot.storage.base import PostRecord
+from nba_bot.storage.base import PostRecord, StoreError
 from nba_bot.storage.sqlite_store import SqliteStore
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -323,8 +323,9 @@ def _post(key: str = "pregame:g1:1") -> PostRecord:
 def test_criterion_16_claim_post_commit_failure_rolls_back(
     store: SqliteStore, reader: sqlite3.Connection
 ) -> None:
-    with pytest.raises(sqlite3.OperationalError):
+    with pytest.raises(StoreError) as exc:
         store.claim_post(_post())
+    assert isinstance(exc.value.__cause__, sqlite3.OperationalError)
     assert store._conn.in_transaction is False
     assert store.get_post("pregame:g1:1") is None
 
@@ -332,8 +333,9 @@ def test_criterion_16_claim_post_commit_failure_rolls_back(
 def test_criterion_17_upsert_teams_commit_failure_rolls_back(
     store: SqliteStore, reader: sqlite3.Connection
 ) -> None:
-    with pytest.raises(sqlite3.OperationalError):
+    with pytest.raises(StoreError) as exc:
         store.upsert_teams([Team(7, "AAA", "A")])
+    assert isinstance(exc.value.__cause__, sqlite3.OperationalError)
     assert store._conn.in_transaction is False
     assert store.get_team(7) is None
 
@@ -341,8 +343,9 @@ def test_criterion_17_upsert_teams_commit_failure_rolls_back(
 def test_criterion_18_claim_succeeds_after_lock_released(
     store: SqliteStore, reader: sqlite3.Connection, db: Path
 ) -> None:
-    with pytest.raises(sqlite3.OperationalError):
+    with pytest.raises(StoreError) as exc:
         store.claim_post(_post())
+    assert isinstance(exc.value.__cause__, sqlite3.OperationalError)
     reader.execute("ROLLBACK")
     assert store.claim_post(_post()) is True
     fresh = sqlite3.connect(str(db))
@@ -354,8 +357,9 @@ def test_criterion_18_claim_succeeds_after_lock_released(
 
 
 def test_criterion_19_body_failure_still_rolls_back(store: SqliteStore) -> None:
-    with pytest.raises(sqlite3.IntegrityError):
+    with pytest.raises(StoreError) as exc:
         store.upsert_teams([Team(1, "AAA", "A"), Team(2, None, "B")])  # type: ignore[arg-type]
+    assert isinstance(exc.value.__cause__, sqlite3.IntegrityError)
     assert store._conn.in_transaction is False
     assert store.get_team(1) is None
 

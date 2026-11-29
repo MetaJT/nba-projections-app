@@ -5,6 +5,8 @@ Later tickets append to MIGRATIONS. Existing migrations are never edited.
 
 import sqlite3
 
+# A migration must not contain its own BEGIN or COMMIT: apply_migrations wraps each one
+# in a transaction.
 MIGRATIONS: list[str] = [
     # 1: reference data and fetch log
     """

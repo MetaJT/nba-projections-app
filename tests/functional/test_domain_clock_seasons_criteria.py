@@ -15,7 +15,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from nba_bot import domain
-from nba_bot.clock import Clock, FixedClock, SystemClock
+from nba_bot.clock import FixedClock, SystemClock
 from nba_bot.seasons import nba_date, season_for
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -251,7 +251,3 @@ def test_criterion_10_ruff_and_mypy_gates_pass() -> None:
     ):
         result = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, check=False)
         assert result.returncode == 0, f"{cmd}\n{result.stdout}{result.stderr}"
-
-
-def test_clock_protocol_importable() -> None:
-    assert Clock is not None
