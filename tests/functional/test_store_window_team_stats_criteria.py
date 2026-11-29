@@ -19,7 +19,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from nba_bot.domain import GameStatus, ScheduledGame, TeamSeasonStats
-from nba_bot.storage.base import Store
+from nba_bot.storage.base import Store, StoreError
 from nba_bot.storage.migrations import MIGRATIONS
 from nba_bot.storage.sqlite_store import SqliteStore
 
@@ -434,7 +434,7 @@ def test_design_4_4_save_team_stats_with_bad_later_row_is_atomic(db: Path) -> No
     at = datetime(2026, 11, 28, 14, tzinfo=UTC)
     store.save_team_stats([_stats(DEN)], d, at)
     bad_pace: Any = None  # violates team_stats.pace NOT NULL
-    with pytest.raises(sqlite3.Error):
+    with pytest.raises(StoreError):
         store.save_team_stats([_stats(BOS), replace(_stats(LAL), pace=bad_pace)], d, at)
     assert _query(db, "SELECT team_id FROM team_stats") == [(DEN,)]
     store.save_team_stats([_stats(BOS)], d, at)  # still usable

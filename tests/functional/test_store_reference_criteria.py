@@ -20,7 +20,7 @@ import pytest
 
 from nba_bot.domain import PlayerInfo, Team
 from nba_bot.storage import migrations
-from nba_bot.storage.base import Store
+from nba_bot.storage.base import Store, StoreError
 from nba_bot.storage.migrations import MIGRATIONS
 from nba_bot.storage.sqlite_store import SqliteStore
 
@@ -153,8 +153,9 @@ def test_criterion_4_failed_migration_leaves_schema_unchanged(
         "CREATE TABLE half_done (x INTEGER); INSERT INTO no_such_table VALUES (1);",
     ]
     monkeypatch.setattr(migrations, "MIGRATIONS", bad)
-    with pytest.raises(sqlite3.Error):
+    with pytest.raises(StoreError) as exc:
         SqliteStore(db)
+    assert isinstance(exc.value.__cause__, sqlite3.Error)
     assert _tables(db) == tables_before
     assert "half_done" not in _tables(db)
     assert _user_version(db) == version_before
@@ -168,8 +169,9 @@ def test_criterion_4_failed_first_migration_leaves_empty_db(
         "MIGRATIONS",
         ["CREATE TABLE half_done (x INTEGER); SELECT * FROM missing;"],
     )
-    with pytest.raises(sqlite3.Error):
+    with pytest.raises(StoreError) as exc:
         SqliteStore(db)
+    assert isinstance(exc.value.__cause__, sqlite3.Error)
     assert _tables(db) == set()
     assert _user_version(db) == 0
 
@@ -367,9 +369,9 @@ def _bad_player(player_id: int) -> PlayerInfo:
 def test_design_4_4_team_batch_with_bad_later_row_is_atomic(db: Path) -> None:
     store = SqliteStore(db)
     store.upsert_teams([DEN])
-    with pytest.raises(sqlite3.Error):
+    with pytest.raises(StoreError):
         store.upsert_teams([Team(2, "BOS", "Boston Celtics"), _bad_team(3)])
-    with pytest.raises(sqlite3.Error):
+    with pytest.raises(StoreError):
         store.upsert_teams([Team(DEN.team_id, "DEN", "Changed"), _bad_team(4)])
     assert _query(db, "SELECT team_id, name FROM teams ORDER BY team_id") == [
         (DEN.team_id, "Denver Nuggets")
@@ -384,9 +386,9 @@ def test_design_4_4_player_batch_with_bad_later_row_is_atomic(db: Path) -> None:
     store = SqliteStore(db)
     store.upsert_players([PlayerInfo(10, "Old Name", 1)], AT)
     later = datetime(2026, 11, 29, tzinfo=UTC)
-    with pytest.raises(sqlite3.Error):
+    with pytest.raises(StoreError):
         store.upsert_players([PlayerInfo(11, "New Guy", 2), _bad_player(12)], later)
-    with pytest.raises(sqlite3.Error):
+    with pytest.raises(StoreError):
         store.upsert_players([PlayerInfo(10, "Changed", 9), _bad_player(13)], later)
     assert _query(db, "SELECT player_id, full_name, team_id, updated_at FROM players") == [
         (10, "Old Name", 1, "2026-11-28T00:30:00+00:00")
@@ -396,7 +398,7 @@ def test_design_4_4_player_batch_with_bad_later_row_is_atomic(db: Path) -> None:
 
 def test_design_4_4_failed_write_leaves_no_open_transaction(db: Path) -> None:
     store = SqliteStore(db)
-    with pytest.raises(sqlite3.Error):
+    with pytest.raises(StoreError):
         store.upsert_teams([DEN, _bad_team(3)])
     other = sqlite3.connect(db, timeout=0.2)
     try:
@@ -413,8 +415,9 @@ def test_design_4_4_failed_migration_raises_and_releases_file(
     SqliteStore(db).close()
     bad = [*MIGRATIONS, "CREATE TABLE half_done (x INTEGER); INSERT INTO nope VALUES (1);"]
     monkeypatch.setattr(migrations, "MIGRATIONS", bad)
-    with pytest.raises(sqlite3.Error):
+    with pytest.raises(StoreError) as exc:
         SqliteStore(db)
+    assert isinstance(exc.value.__cause__, sqlite3.Error)
     other = sqlite3.connect(db, timeout=0.2)
     try:
         other.execute("INSERT INTO fetch_log VALUES ('x', 'y')")
