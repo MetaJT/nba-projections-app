@@ -1,7 +1,7 @@
 # 04: `NbaApiStatsProvider`: player game logs and team stats
 
 **Feature:** data-providers
-**Status:** todo
+**Status:** merged (PR #23)
 
 > Q2 and Q3 are answered by design R20 (bad rows) and R21 (malformed responses), section
 > 4.3. Criteria 12 to 22 implement them.
