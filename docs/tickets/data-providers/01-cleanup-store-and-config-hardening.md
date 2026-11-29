@@ -1,7 +1,7 @@
 # 01: Cleanup: `StoreError`, aware datetimes everywhere, guarded `ROLLBACK`, `OSError` from `ZoneInfo`
 
 **Feature:** data-providers
-**Status:** todo
+**Status:** merged (PR #20)
 
 > **Cleanup ticket** for design decisions R15 to R18 (section 7.5; Jordan signed off
 > 2026-11-29), cut with these docs/factory/warnings.md rows, which are removed from that file

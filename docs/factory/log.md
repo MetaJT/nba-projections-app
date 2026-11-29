@@ -21,3 +21,4 @@ One entry per ticket, added by the orchestrator when the ticket closes.
 | core/11-cleanup-launcher-and-ship-guards | core | yes | 0 | no | Asked for .claude/worktrees/ in .gitignore; decided ship label is his step (D14) |
 | core/12-cleanup-config-and-transactions | core | yes | 0 (ticket text reworded once by TPM; no PR send-back) | no | Signed off R12-R14 and the transaction fix |
 | core (feature merge into main) | core | n/a | n/a | no | Merged PR #19 into main by hand on 2026-11-29 (merge 872f34a) after adding the `ship` label; ship.yml saw the label only after CI, so its merge path is still unverified live |
+| data-providers/01-cleanup-store-and-config-hardening | data-providers | yes | 0 | no | None (Jordan pre-approved ticket merges) |
