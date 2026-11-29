@@ -271,12 +271,24 @@ def test_c9_drops_not_logged_and_do_not_raise(
 
 
 def test_c9b_season_type_config_never_read() -> None:
-    src = (ROOT / "nba_bot" / "providers" / "nba_api_provider.py").read_text()
-    code = "\n".join(ln for ln in src.splitlines() if not ln.lstrip().startswith("#"))
-    assert "season_type" not in code
-    tree = ast.parse(src)
-    imported = {n.module for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.module}
-    assert not any(m.startswith("nba_bot.config") for m in imported)
+    """Criterion 9: the provider never reads config.season_type.
+
+    AST check, not a substring check: a `season_type` parameter or keyword is legitimate
+    (ticket 04); reading it off a config object, or importing the config module, is not.
+    """
+    tree = ast.parse((ROOT / "nba_bot" / "providers" / "nba_api_provider.py").read_text())
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module:
+            assert not node.module.startswith("nba_bot.config")
+            if node.module == "nba_bot":
+                assert all(a.name != "config" for a in node.names)
+        if isinstance(node, ast.Import):
+            assert not any(a.name.startswith("nba_bot.config") for a in node.names)
+        if isinstance(node, ast.Attribute) and node.attr == "season_type":
+            # only legal on `self`-free plain names that are not config objects
+            owner = node.value
+            assert not (isinstance(owner, ast.Name) and "config" in owner.id.lower())
+            assert not (isinstance(owner, ast.Attribute) and "config" in owner.attr.lower())
 
 
 def test_c10_only_002_and_nonzero_int_teams(sched: dict[str, Any]) -> None:
