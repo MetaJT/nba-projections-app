@@ -4,7 +4,7 @@ from collections.abc import Sequence
 from datetime import date, datetime
 from typing import Protocol
 
-from nba_bot.domain import PlayerGameLog, PlayerInfo, ScheduledGame, Team
+from nba_bot.domain import PlayerGameLog, PlayerInfo, ScheduledGame, Team, TeamSeasonStats
 
 
 class Store(Protocol):
@@ -22,7 +22,13 @@ class Store(Protocol):
 
     def get_game(self, game_id: str) -> ScheduledGame | None: ...
 
+    def games_tipping_between(
+        self, start_utc: datetime, end_utc: datetime
+    ) -> list[ScheduledGame]: ...
+
     def games_on(self, game_date: date) -> list[ScheduledGame]: ...
+
+    def team_played_on(self, team_id: int, game_date: date) -> bool: ...
 
     # game logs
     def upsert_player_game_logs(self, logs: Sequence[PlayerGameLog]) -> None: ...
@@ -32,6 +38,13 @@ class Store(Protocol):
     ) -> list[PlayerGameLog]: ...
 
     def get_game_log(self, game_id: str, player_id: int) -> PlayerGameLog | None: ...
+
+    # team stats
+    def save_team_stats(
+        self, stats: Sequence[TeamSeasonStats], as_of: date, at: datetime
+    ) -> None: ...
+
+    def team_stats_as_of(self, season: str, on_or_before: date) -> dict[int, TeamSeasonStats]: ...
 
     # freshness
     def last_fetched(self, resource: str) -> datetime | None: ...

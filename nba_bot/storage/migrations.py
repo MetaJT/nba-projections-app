@@ -67,6 +67,22 @@ MIGRATIONS: list[str] = [
     );
     CREATE INDEX idx_player_game_logs_player_date ON player_game_logs (player_id, game_date);
     """,
+    # 3: daily team stats snapshots
+    """
+    CREATE TABLE team_stats (
+        season TEXT NOT NULL,
+        team_id INTEGER NOT NULL,
+        as_of_date TEXT NOT NULL,
+        games_played INTEGER NOT NULL,
+        pace REAL NOT NULL,
+        def_rating REAL NOT NULL,
+        opp_pts_per100 REAL NOT NULL,
+        opp_reb_per100 REAL NOT NULL,
+        opp_ast_per100 REAL NOT NULL,
+        saved_at TEXT NOT NULL,
+        PRIMARY KEY (season, team_id, as_of_date)
+    );
+    """,
 ]
 
 
