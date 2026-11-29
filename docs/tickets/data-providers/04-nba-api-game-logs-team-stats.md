@@ -1,12 +1,10 @@
 # 04: `NbaApiStatsProvider`: player game logs and team stats
 
 **Feature:** data-providers
-**Status:** todo (blocked: architect questions Q2 and Q3 in the README)
+**Status:** todo
 
-> **Blocked.** The builder does not start until the architect answers Q2 (a log row with a
-> null stat or an unknown opponent abbreviation, and a team present in only one of the two
-> team-stats responses) and Q3 (a response missing an expected field). The TPM then adds the
-> criteria marked "after Q2" and "after Q3" and asks Jordan to sign off again.
+> Q2 and Q3 are answered by design R20 (bad rows) and R21 (malformed responses), section
+> 4.3. Criteria 12 to 22 implement them.
 
 ## Goal
 
@@ -16,7 +14,8 @@ satisfies `StatsProvider` and one full ingest is five network calls.
 ## Scope
 
 Design references: sections 3.2 (`player_game_logs`, `team_stats`), 4.1, 4.3 (signatures,
-recommended sources, "each ingest is five network calls"), 6.2, D9.
+recommended sources, "each ingest is five network calls", "Bad rows" R20, "Malformed
+responses" R21), 6.2, D9.
 
 1. In `nba_bot/providers/nba_api_provider.py`:
    - `fetch_player_game_logs(season, season_type) -> dict[str, Any]`:
@@ -31,17 +30,35 @@ recommended sources, "each ingest is five network calls"), 6.2, D9.
      `parse_teams(fetch_teams())` (no network), then `parse_player_game_logs`.
    - `get_team_stats(season, season_type)`: `parse_team_stats(advanced, opponent, season)`.
    - Each of the three network calls goes through the same retry and spacing as ticket 03.
+   - Both methods follow R21 exactly as ticket 03 does: fetch inside `with_retries`, parse
+     after it; `KeyError`, `IndexError`, `TypeError` or `ValueError` from the parse step
+     becomes `ProviderError("<method>: malformed response: <exc>")` chained `from` it, not
+     retried; a `ProviderError` from the parse function passes through unchanged.
 2. Pure `parse_player_game_logs(raw, season, teams_by_abbr)` (one `PlayerGameLog` per row):
    `game_id`, `player_id`, `team_id`, `season` (argument), `game_date` (`GAME_DATE`),
    `minutes` (`MIN`, as float), the sixteen integer stats from the columns of the same name
    (`PTS`, `REB`, `AST`, `OREB`, `DREB`, `FGM`, `FGA`, `FG3M`, `FG3A`, `FTM`, `FTA`, `STL`,
    `BLK`, `TOV`, `PF`, `PLUS_MINUS`). From `MATCHUP`: `"XXX vs. YYY"` is a home game and
-   `"XXX @ YYY"` an away game; `opponent_team_id = teams_by_abbr["YYY"]`.
+   `"XXX @ YYY"` an away game; `opponent_team_id = teams_by_abbr["YYY"]`. Bad rows (R20):
+   - A null in `MIN` or any of the sixteen stat columns: the row is skipped and one WARNING
+     is logged for it naming its `GAME_ID`, `PLAYER_ID` and the first null column; the
+     other rows are returned. Nulls in columns not stored (for example `FG_PCT`) are
+     ignored.
+   - An opponent abbreviation not in `teams_by_abbr`, or a `MATCHUP` with neither
+     `" vs. "` nor `" @ "`: raises `ProviderError` naming the abbreviation (or the
+     `MATCHUP` text) and the `GAME_ID`.
+   - A null or missing `GAME_ID`, `PLAYER_ID`, `TEAM_ID`, `GAME_DATE` or `MATCHUP` is a
+     malformed response (R21), not a skipped row: the parse raises one of the four R21
+     types.
+   - An empty row list parses to `[]`.
 3. Pure `parse_team_stats(advanced_raw, opponent_raw, season)`: one `TeamSeasonStats` per
    team, joined on `TEAM_ID`: `games_played` (`GP`), `pace` (`PACE`), `def_rating`
    (`DEF_RATING`) from advanced; `opp_pts_per100`, `opp_reb_per100`, `opp_ast_per100`
    (`OPP_PTS`, `OPP_REB`, `OPP_AST`) from opponent; `season` the argument. Ordered by
-   `team_id`.
+   `team_id`. Bad rows (R20 rule 3): a `TEAM_ID` in one response and not the other, a
+   `TEAM_ID` twice in one response, or a null in `GP`, `PACE`, `DEF_RATING`, `OPP_PTS`,
+   `OPP_REB` or `OPP_AST` raises `ProviderError` naming the team id(s). Both row lists
+   empty parses to `[]` (R20 rule 5).
 4. Columns are found by header name, never by position.
 5. Fixtures (design 6.2), captured and trimmed as in ticket 03 (or hand-written, said in the
    pull request): `tests/fixtures/nba_api/league_game_log_players.json` (about two weeks,
@@ -55,8 +72,8 @@ recommended sources, "each ingest is five network calls"), 6.2, D9.
 
 - Ingest and store writes (ticket 07). League averages (feature 4).
 - Any other nba_api endpoint, or a fallback source.
-- Behaviour for null stats, unknown abbreviations, mismatched team lists and malformed
-  responses until Q2 and Q3 are answered.
+- Storing a default for a bad row, or skipping a bad team-stats row (R20 rules 2 and 3
+  make those failures of the whole resource).
 
 ## Acceptance criteria
 
@@ -102,12 +119,65 @@ recommended sources, "each ingest is five network calls"), 6.2, D9.
     `get_player_game_logs` runs, then it raises `ProviderError` after 4 constructions.
 11. Given a test module that assigns `NbaApiStatsProvider()` to a variable annotated
     `StatsProvider`, when `mypy` strict runs, then it reports no error.
-12. (after Q2) Behaviour for a log row with a null stat or an opponent abbreviation not in
-    `teams_by_abbr`, and for a `TEAM_ID` present in only one of the two team-stats
-    responses.
-13. (after Q3) What `get_player_game_logs` and `get_team_stats` raise when a response is
-    missing an expected key or result set.
-14. Given the full test suite, when `ruff check .`, `ruff format --check .`, `mypy` and
+
+Bad rows (R20; pure parse functions, fixture copies made in the test):
+
+12. Given a copy of the game-log fixture with `PTS` set to `null` in one row, when
+    `parse_player_game_logs` runs under `caplog`, then it returns the parse of every other
+    row (equal to the original result minus that row's log), and exactly one WARNING record
+    was logged whose message contains that row's `GAME_ID`, its `PLAYER_ID` and `PTS`.
+13. Given a copy of the game-log fixture with `MIN` set to `null` in one row, and a separate
+    copy with both `MIN` and `REB` set to `null` in one row, when each is parsed, then that
+    row is missing from the result and exactly one WARNING record was logged for it.
+14. Given a copy of the game-log fixture with `FG_PCT` set to `null` in one row, when it is
+    parsed, then the result equals the result for the original fixture and no WARNING was
+    logged.
+15. Given a copy of the game-log fixture with one `MATCHUP` changed to `"DEN vs. XYZ"`, when
+    `parse_player_game_logs` runs, then it raises `ProviderError` whose message contains
+    `XYZ` and that row's `GAME_ID`.
+16. Given a copy of the game-log fixture with one `MATCHUP` changed to `"DEN - LAL"`, when it
+    is parsed, then it raises `ProviderError` whose message contains `DEN - LAL` and that
+    row's `GAME_ID`.
+17. Given copies of the two team-stats fixtures where (a) one team's row is removed from the
+    opponent response, (b) one team's row is removed from the advanced response, (c) one
+    row of the advanced response is duplicated, and (d) `PACE` is `null` for one team (and,
+    separately, `OPP_AST` is `null` for one team), when `parse_team_stats` runs on each,
+    then each raises `ProviderError` whose message contains the affected `TEAM_ID`.
+18. Given a copy of the advanced team-stats fixture with a column it does not read (for
+    example `W`) set to `null` for one team, when `parse_team_stats` runs, then it returns
+    the same 30 records as for the original.
+19. Given copies of the game-log fixture and both team-stats fixtures whose row lists are
+    empty (headers kept), when they are parsed, then `parse_player_game_logs` returns `[]`
+    and `parse_team_stats` returns `[]`, and nothing is raised or logged at WARNING.
+
+Through the provider (fresh `NbaApiStatsProvider(sleep=recorder)`, endpoint fakes as in
+criteria 7 and 8, the call is the provider's first fetch):
+
+20. Given `LeagueGameLog` faked to return the criterion 15 copy, when
+    `get_player_game_logs("2026-27", "Regular Season")` runs, then it raises the parse
+    function's `ProviderError` unchanged (its message contains `XYZ` and does not contain
+    `malformed response`), the fake was constructed exactly once, and no sleep was
+    recorded. The same holds for `get_team_stats` with the advanced fixture and the criterion
+    17 (a) opponent copy, except that the fake was constructed exactly twice (one per
+    measure type) and the only sleep recorded is the one spacing wait before the second
+    fetch (at most `0.7`; no backoff).
+21. Given `LeagueGameLog` faked to return `{"resultSets": []}`, and separately a copy of the
+    game-log fixture with `PLAYER_ID` set to `null` in one row, when `get_player_game_logs`
+    runs, then each raises `ProviderError` whose message starts with
+    `"get_player_game_logs: malformed response: "` and whose `__cause__` is a `KeyError`,
+    `IndexError`, `TypeError` or `ValueError`, the fake was constructed exactly once, and no
+    sleep was recorded.
+22. Given `LeagueDashTeamStats` faked to return `{}` (a body without `resultSets`) for both
+    measure types, and separately the advanced fixture for `"Advanced"` and `{}` for
+    `"Opponent"`, when `get_team_stats` runs, then each raises `ProviderError` whose message
+    starts with `"get_team_stats: malformed response: "` and whose `__cause__` is a
+    `KeyError`, `IndexError`, `TypeError` or `ValueError`, the fake was constructed exactly
+    twice, and no backoff sleep was recorded (only the one spacing wait before the second
+    fetch, at most `0.7`).
+
+Gates:
+
+23. Given the full test suite, when `ruff check .`, `ruff format --check .`, `mypy` and
     `pytest` run, then all pass and coverage stays at or above 80%.
 
 ## Dependencies
@@ -125,9 +195,11 @@ recommended sources, "each ingest is five network calls"), 6.2, D9.
 
 These are the only inputs of the baseline model (feature 4): a swapped column, a wrong
 home/away reading, or minutes read as an int changes every projection. Team stats joined on
-the wrong id give one team another's defense. Extra network calls raise the block risk on
+the wrong id give one team another's defense. A null row that is stored as zeros instead of
+skipped drags a player's averages down; a partial team-stats snapshot skews the league
+averages (4.5). A parse error that escapes as `KeyError` stops ingest at that resource. Extra network calls raise the block risk on
 GitHub runners (design 7.1).
 
 ## Effort
 
-Medium (about 120 lines of code, plus three fixtures).
+Medium (about 180 lines of code, plus three fixtures).
