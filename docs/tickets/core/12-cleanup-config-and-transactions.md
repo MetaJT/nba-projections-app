@@ -107,10 +107,13 @@ section 4.4 ("Writes from one call are one transaction").
 
 Webhook URL hidden (R13):
 
-8. Given `env = {"DISCORD_WEBHOOK_URL": "https://discord.com/api/webhooks/1/SENTINEL-xyz"}`
+8. Given `env = {"DISCORD_WEBHOOK_URL": "https://example.invalid/hook/SENTINEL-xyz"}`
    and the committed `config/bot.toml`, when `load_config` returns `config`, then neither
    `repr(config)` nor `str(config)` contains `SENTINEL-xyz` or the text
-   `discord_webhook_url`, and `config.discord_webhook_url` equals the sentinel URL.
+   `discord_webhook_url`, and `config.discord_webhook_url` equals the sentinel URL. The
+   test may use any clearly fake sentinel string, but never one that matches
+   `discord(app)?.com/api/webhooks/<id>/<token>`, because the repo-wide scan in
+   `tests/functional/test_config_loader_criteria.py` (ticket 04 criterion 14) fails on it.
 9. Given `env` with all four variables (`DISCORD_WEBHOOK_URL`, `BOT_DB_PATH`,
    `BOT_CONFIG_PATH`, `BOT_STATE_BRANCH`) set to distinct sentinel strings, when
    `load_config` is called once for each failure case in criteria 1, 4, 5, 13 and 14 and
