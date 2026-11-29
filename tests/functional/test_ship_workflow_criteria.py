@@ -108,7 +108,7 @@ def test_c5_job_requires_feature_head_branch_prefix() -> None:
 def test_c3_to_c5_conditions_are_anded_not_ored() -> None:
     cond = _job_if()
     assert "||" not in cond
-    assert cond.count("&&") == 2
+    assert cond.count("&&") == 3
     assert not cond.lstrip().startswith("!")
     assert "!=" not in cond and "!startsWith" not in cond
 

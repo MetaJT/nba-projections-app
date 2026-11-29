@@ -111,7 +111,7 @@ def test_criterion_9_deploy_flow_label_and_rerun() -> None:
     section = _deploy_flow(SETTINGS_DOC.read_text())
     assert "does not run when a label is added" in section
     assert re.search(r"`ship` label .*on the pull request when CI completes", section)
-    assert re.search(r"added after CI finished, rerun CI", section)
+    assert "the orchestrator reruns the latest CI run as in step 4" in section
 
 
 def test_criterion_10_deploy_flow_github_token_no_push() -> None:

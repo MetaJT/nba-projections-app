@@ -44,6 +44,13 @@ Put any `claude` arguments after it, for example `python telemetry/run_claude.py
 The launcher sets the telemetry variables and then replaces itself with `claude`. A session
 started with plain `claude` exports nothing.
 
+The launcher always removes `OTEL_LOG_USER_PROMPTS` and `OTEL_LOG_ASSISTANT_RESPONSES`
+from the environment it passes on, so prompt and response text never reaches the collector
+output even if your shell sets them.
+
+Exit codes: 127 means `claude` was not found on `PATH`; 126 means `claude` was found but
+could not be run (for example, it is not executable). Both print one line to stderr.
+
 ## Confirm data is arriving
 
 Run a session through the launcher and wait about a minute for the export
