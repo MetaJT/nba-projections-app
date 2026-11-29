@@ -23,3 +23,4 @@ One entry per ticket, added by the orchestrator when the ticket closes.
 | core (feature merge into main) | core | n/a | n/a | no | Merged PR #19 into main by hand on 2026-11-29 (merge 872f34a) after adding the `ship` label; ship.yml saw the label only after CI, so its merge path is still unverified live |
 | data-providers/01-cleanup-store-and-config-hardening | data-providers | yes | 0 | no | None (Jordan pre-approved ticket merges) |
 | data-providers/02-provider-protocols-and-retry | data-providers | yes | 0 (orchestrator-requested extra test removed after review; no criterion send-back) | no | None (Jordan pre-approved ticket merges) |
+| data-providers/03-nba-api-schedule-teams-players | data-providers | yes | 0 | no | None (Jordan pre-approved ticket merges) |

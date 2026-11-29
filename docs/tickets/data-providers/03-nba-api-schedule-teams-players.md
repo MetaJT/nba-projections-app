@@ -1,7 +1,7 @@
 # 03: `NbaApiStatsProvider`: schedule, teams, players (fetch, parse, retry, spacing)
 
 **Feature:** data-providers
-**Status:** todo
+**Status:** merged (PR #22)
 
 > Q1 and Q3 are answered by design R19 (which schedule games are returned) and R21
 > (malformed responses), section 4.3. Criteria 8 to 10 and 18 to 22 implement them.
