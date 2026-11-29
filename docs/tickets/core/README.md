@@ -2,7 +2,7 @@
 
 **Branch:** `feature/core` (cut from `main` at d3f39d4, after feature 1 merged via PR #6)
 **Design:** docs/design/nba-projection-bot.md, section 8 feature 2 (with sections 2.2, 2.4,
-2.6, 3, 4.1, 4.2, 4.4, 4.11, D11 in 7.2, and revisions R1 to R11 in 7.5)
+2.6, 3, 4.1, 4.2, 4.4, 4.10, 4.11, D11 in 7.2, and revisions R1 to R14 in 7.5)
 
 Tickets are built one at a time in this order. Each ticket is one pull request from its own
 branch, cut from `feature/core`, back into `feature/core`.
@@ -13,9 +13,10 @@ higher). The `main` ruleset requires `ci` only on `main`; on ticket pull request
 waits for `ci` to pass (step 3c) before the reviewer looks. Coverage must stay at or above
 80% after every ticket.
 
-Tickets 01, 02, and 11 are cleanup tickets cut from docs/factory/warnings.md. 01 and 02 go
-first; 11 was cut after the architect's decisions R10 and R11 and goes last (it only
-needs 02).
+Tickets 01, 02, 11, and 12 are cleanup tickets cut from docs/factory/warnings.md. 01 and
+02 go first; 11 was cut after the architect's decisions R10 and R11 (it only needs 02);
+12 was cut after R12 to R14 and Jordan's sign-off on the store `COMMIT` fix (2026-11-29),
+goes last, and must merge before the `feature/core` pull request into `main`.
 Tickets 03 to 10 build the product code. The store tickets 05 to 10 each append one
 migration (10 adds none) and add `Store` methods in the order below, so the `Store`
 protocol holds all 29 methods of design section 4.4 after ticket 10.
@@ -33,6 +34,7 @@ protocol holds all 29 methods of design section 4.4 after ticket 10.
 | 9 | [09-store-posts](09-store-posts.md) | Migration 5 (`posts` with `failed_at`); `PostRecord`; `get_post`, `claim_post` (fresh `CLAIMED` only, insert-or-nothing), `claimed_posts`, `abandon_stale_claims`, `mark_sent`/`mark_failed` (only from `claimed`), `sent_pregame_posts_on` (pregame only) (R6) | 08 | merged (PR #15) |
 | 10 | [10-store-published-results-queries](10-store-published-results-queries.md) | `projections_missing_results` and `season_results`, filtered in the store to published projections (R5); `Store` complete | 09 | merged (PR #16) |
 | 11 | [11-cleanup-launcher-and-ship-guards](11-cleanup-launcher-and-ship-guards.md) | Launcher strips `OTEL_LOG_USER_PROMPTS`/`OTEL_LOG_ASSISTANT_RESPONSES` and returns 126 on other `OSError` (R10); `ship.yml` same-repository and head-sha guards (R11); ship.yml guard comments renumbered 1 to 7; ruleset doc records "require branches to be up to date" (Jordan, 2026-11-28); deploy flow rewritten so only Jordan adds the `ship` label and the orchestrator reruns CI (D14); `.claude/worktrees/` gitignored | 02 | merged (PR #17) |
+| 12 | [12-cleanup-config-and-transactions](12-cleanup-config-and-transactions.md) | `load_config` wraps file, TOML, and time-zone failures in `ConfigError` with the path and cause (R12); `discord_webhook_url` left out of the repr and no env value in any `ConfigError` (R13); missing or empty `players` raises `ConfigError` (R14); `(decision D4/D6/D9)` restored in `config/bot.toml`; `_transaction` rolls back on a failed `COMMIT`; explicit 5-second busy timeout | 04, 09 (order: after 11) | todo |
 
 ## Changes after the architect's revision R1 to R11 (2026-11-28)
 
@@ -79,12 +81,24 @@ sign-off again:
 - Two warnings rows are removed from docs/factory/warnings.md because ticket 11 now
   covers them: core/01 `.gitignore` and core/02 ship-label conflict (resolved by D14).
 
+## Ticket 12 (2026-11-29)
+
+Cut from five warnings rows after the architect's R12 to R14 and Jordan's sign-off on the
+reviewer's `_transaction` fix. It needs Jordan's sign-off before the builder starts.
+One question for the architect, not blocking ticket 12: a config file that is not valid
+UTF-8 makes `tomllib.load` raise `UnicodeDecodeError`, which design 4.11 rule 1 does not
+list, so `load_config` would still raise it unwrapped and the feature 3 CLI would exit 1
+with a traceback. Should rule 1 also wrap `UnicodeDecodeError` (as `invalid TOML`)? Ticket
+12 leaves it out of scope until the design says so.
+
 ## Carried to later features
 
 - Feature 3: `main([])` (no subcommand, and `state` with no action) prints help to stderr
   and returns 2 (R9), built with the first subcommand. The warnings row stays open until
   then.
 - Feature 3 and 5: R8 also applies to `BOT_CONFIG_PATH`, which the CLI reads.
+- Feature 3: `main` catches `ConfigError` from `load_config`, prints `config error:
+  <message>` to stderr, and returns 2 (R12, section 4.10).
 - Feature 5: `send` without `--dry-run` and with `discord_webhook_url is None` exits 2
   (R8, section 4.10).
 
@@ -96,4 +110,5 @@ sign-off again:
 | Before the builder starts ticket 11 | Sign off on the D14 amendment to ticket 11 |
 | During ticket 02 review | Run `otelcol-contrib validate --config telemetry/otel-collector.yaml` from the repository root (criterion 11), or have the orchestrator run it for you |
 | After ticket 02 merges | Restart the local collector so file rotation takes effect |
+| Before the builder starts ticket 12 | Sign off on ticket 12 |
 | Before feature 2 merges to `main` | Review the `feature/core` pull request and add the `ship` label as your approval (D14); the orchestrator never adds it. If CI had already finished, tell the orchestrator, who reruns the latest CI run with `gh run rerun`. With "require branches to be up to date" on, the `feature/core` pull request must be up to date with `main` before `ship.yml` can merge it |
