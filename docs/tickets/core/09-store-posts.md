@@ -1,7 +1,7 @@
 # 09: Store posts (claims, sent and failed marks, stale claims)
 
 **Feature:** core
-**Status:** todo
+**Status:** merged (PR #15)
 
 ## Goal
 
