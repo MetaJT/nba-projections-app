@@ -1,25 +1,40 @@
-"""nba_api stats provider: schedule, teams and players.
+"""nba_api stats provider: schedule, teams, players, game logs and team stats.
 
 This is the only module that imports nba_api. Every method is a fetch step (the raw dict from
 ``get_dict()``) followed by a pure ``parse_*`` function.
 """
 
 import json
+import logging
 import time
 from collections.abc import Callable, Mapping, Sequence
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any, TypeVar
 from zoneinfo import ZoneInfo
 
 import requests
-from nba_api.stats.endpoints import CommonAllPlayers, ScheduleLeagueV2
+from nba_api.stats.endpoints import (
+    CommonAllPlayers,
+    LeagueDashTeamStats,
+    LeagueGameLog,
+    ScheduleLeagueV2,
+)
 from nba_api.stats.static import teams as static_teams
 
-from nba_bot.domain import GameStatus, PlayerInfo, ScheduledGame, Team
+from nba_bot.domain import (
+    GameStatus,
+    PlayerGameLog,
+    PlayerInfo,
+    ScheduledGame,
+    Team,
+    TeamSeasonStats,
+)
 from nba_bot.providers.base import ProviderError
 from nba_bot.providers.retry import RetryPolicy, with_retries
 
 T = TypeVar("T")
+
+logger = logging.getLogger(__name__)
 
 # Regular season game ids start with "002" (design R19, decision D9). Preseason is 001,
 # All-Star 003, playoffs 004, play-in 005 and the NBA Cup final 006.
@@ -82,6 +97,154 @@ def parse_players(raw: Mapping[str, Any]) -> list[PlayerInfo]:
             )
         )
     return players
+
+
+def _as_float(value: object, what: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        raise TypeError(f"{what} must be a number, got {value!r}")
+    return float(value)
+
+
+def _as_str(value: object, what: str) -> str:
+    if not isinstance(value, str):
+        raise TypeError(f"{what} must be a str, got {value!r}")
+    return value
+
+
+# Game-log columns stored as integers, in the order the first null is reported (R20 rule 1).
+_LOG_INT_COLUMNS = (
+    "PTS",
+    "REB",
+    "AST",
+    "OREB",
+    "DREB",
+    "FGM",
+    "FGA",
+    "FG3M",
+    "FG3A",
+    "FTM",
+    "FTA",
+    "STL",
+    "BLK",
+    "TOV",
+    "PF",
+    "PLUS_MINUS",
+)
+_HOME_SEPARATOR = " vs. "
+_AWAY_SEPARATOR = " @ "
+
+
+def _parse_matchup(
+    matchup: str, game_id: str, teams_by_abbr: Mapping[str, int]
+) -> tuple[bool, int]:
+    """Return (is_home, opponent team id) from ``"XXX vs. YYY"`` or ``"XXX @ YYY"``."""
+    if _HOME_SEPARATOR in matchup:
+        is_home, separator = True, _HOME_SEPARATOR
+    elif _AWAY_SEPARATOR in matchup:
+        is_home, separator = False, _AWAY_SEPARATOR
+    else:
+        raise ProviderError(f"unreadable MATCHUP {matchup!r} in game {game_id}")
+    opponent = matchup.split(separator, 1)[1].strip()
+    if opponent not in teams_by_abbr:
+        raise ProviderError(f"unknown opponent abbreviation {opponent!r} in game {game_id}")
+    return is_home, teams_by_abbr[opponent]
+
+
+def parse_player_game_logs(
+    raw: Mapping[str, Any], season: str, teams_by_abbr: Mapping[str, int]
+) -> list[PlayerGameLog]:
+    logs: list[PlayerGameLog] = []
+    for row in _result_set_rows(raw, "LeagueGameLog"):
+        game_id = _as_str(row["GAME_ID"], "GAME_ID")
+        player_id = _as_int(row["PLAYER_ID"], "PLAYER_ID")
+        team_id = _as_int(row["TEAM_ID"], "TEAM_ID")
+        game_date = date.fromisoformat(_as_str(row["GAME_DATE"], "GAME_DATE"))
+        matchup = _as_str(row["MATCHUP"], "MATCHUP")
+        null_column = next((c for c in ("MIN", *_LOG_INT_COLUMNS) if row[c] is None), None)
+        if null_column is not None:
+            logger.warning(
+                "skipping game log row: game_id=%s player_id=%s null column %s",
+                game_id,
+                player_id,
+                null_column,
+            )
+            continue
+        is_home, opponent_team_id = _parse_matchup(matchup, game_id, teams_by_abbr)
+        stats = {c: _as_int(row[c], c) for c in _LOG_INT_COLUMNS}
+        logs.append(
+            PlayerGameLog(
+                game_id=game_id,
+                player_id=player_id,
+                team_id=team_id,
+                opponent_team_id=opponent_team_id,
+                season=season,
+                game_date=game_date,
+                is_home=is_home,
+                minutes=_as_float(row["MIN"], "MIN"),
+                pts=stats["PTS"],
+                reb=stats["REB"],
+                ast=stats["AST"],
+                oreb=stats["OREB"],
+                dreb=stats["DREB"],
+                fgm=stats["FGM"],
+                fga=stats["FGA"],
+                fg3m=stats["FG3M"],
+                fg3a=stats["FG3A"],
+                ftm=stats["FTM"],
+                fta=stats["FTA"],
+                stl=stats["STL"],
+                blk=stats["BLK"],
+                tov=stats["TOV"],
+                pf=stats["PF"],
+                plus_minus=stats["PLUS_MINUS"],
+            )
+        )
+    return logs
+
+
+def _rows_by_team(raw: Mapping[str, Any], label: str) -> dict[int, dict[str, Any]]:
+    by_team: dict[int, dict[str, Any]] = {}
+    for row in _result_set_rows(raw, "LeagueDashTeamStats"):
+        team_id = _as_int(row["TEAM_ID"], "TEAM_ID")
+        if team_id in by_team:
+            raise ProviderError(f"team {team_id} appears twice in the {label} team stats")
+        by_team[team_id] = row
+    return by_team
+
+
+def parse_team_stats(
+    advanced_raw: Mapping[str, Any], opponent_raw: Mapping[str, Any], season: str
+) -> list[TeamSeasonStats]:
+    advanced = _rows_by_team(advanced_raw, "advanced")
+    opponent = _rows_by_team(opponent_raw, "opponent")
+    if advanced.keys() != opponent.keys():
+        missing = sorted(advanced.keys() ^ opponent.keys())
+        raise ProviderError(
+            f"team stats cover different teams, missing from one response: {missing}"
+        )
+    stats: list[TeamSeasonStats] = []
+    for team_id in sorted(advanced):
+        adv, opp = advanced[team_id], opponent[team_id]
+        for source, columns in (
+            (adv, ("GP", "PACE", "DEF_RATING")),
+            (opp, ("OPP_PTS", "OPP_REB", "OPP_AST")),
+        ):
+            for column in columns:
+                if source[column] is None:
+                    raise ProviderError(f"team {team_id} has a null {column} in the team stats")
+        stats.append(
+            TeamSeasonStats(
+                team_id=team_id,
+                season=season,
+                games_played=_as_int(adv["GP"], "GP"),
+                pace=_as_float(adv["PACE"], "PACE"),
+                def_rating=_as_float(adv["DEF_RATING"], "DEF_RATING"),
+                opp_pts_per100=_as_float(opp["OPP_PTS"], "OPP_PTS"),
+                opp_reb_per100=_as_float(opp["OPP_REB"], "OPP_REB"),
+                opp_ast_per100=_as_float(opp["OPP_AST"], "OPP_AST"),
+            )
+        )
+    return stats
 
 
 def _parse_tipoff(value: object) -> datetime:
@@ -178,6 +341,44 @@ class NbaApiStatsProvider:
 
         return self._fetch(call)
 
+    def fetch_player_game_logs(self, season: str, season_type: str) -> dict[str, Any]:
+        def call() -> dict[str, Any]:
+            result: dict[str, Any] = LeagueGameLog(
+                player_or_team_abbreviation="P",
+                season=season,
+                season_type_all_star=season_type,
+                timeout=self.timeout_s,
+            ).get_dict()
+            return result
+
+        return self._fetch(call)
+
+    def fetch_team_stats(
+        self, season: str, season_type: str
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        """Advanced and opponent-per-100 team stats: two network calls."""
+
+        def advanced() -> dict[str, Any]:
+            result: dict[str, Any] = LeagueDashTeamStats(
+                measure_type_detailed_defense="Advanced",
+                season=season,
+                season_type_all_star=season_type,
+                timeout=self.timeout_s,
+            ).get_dict()
+            return result
+
+        def opponent() -> dict[str, Any]:
+            result: dict[str, Any] = LeagueDashTeamStats(
+                measure_type_detailed_defense="Opponent",
+                per_mode_detailed="Per100Possessions",
+                season=season,
+                season_type_all_star=season_type,
+                timeout=self.timeout_s,
+            ).get_dict()
+            return result
+
+        return self._fetch(advanced), self._fetch(opponent)
+
     @staticmethod
     def _parse(method: str, parse: Callable[[], T]) -> T:
         try:
@@ -196,3 +397,16 @@ class NbaApiStatsProvider:
     def get_players(self, season: str) -> list[PlayerInfo]:
         raw = self.fetch_players(season)
         return self._parse("get_players", lambda: parse_players(raw))
+
+    def get_player_game_logs(self, season: str, season_type: str) -> list[PlayerGameLog]:
+        raw = self.fetch_player_game_logs(season, season_type)
+
+        def parse() -> list[PlayerGameLog]:
+            teams_by_abbr = {t.abbr: t.team_id for t in parse_teams(self.fetch_teams())}
+            return parse_player_game_logs(raw, season, teams_by_abbr)
+
+        return self._parse("get_player_game_logs", parse)
+
+    def get_team_stats(self, season: str, season_type: str) -> list[TeamSeasonStats]:
+        advanced, opponent = self.fetch_team_stats(season, season_type)
+        return self._parse("get_team_stats", lambda: parse_team_stats(advanced, opponent, season))
