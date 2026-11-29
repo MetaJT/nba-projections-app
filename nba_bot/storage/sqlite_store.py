@@ -100,6 +100,39 @@ def _projection_from_row(row: tuple[object, ...]) -> StoredProjection:
     )
 
 
+_RESULT_FIELDS = (
+    "projection_id did_play actual_minutes actual_pts actual_reb actual_ast "
+    "err_pts err_reb err_ast evaluated_at"
+).split()
+_PUBLISHED = (
+    "EXISTS (SELECT 1 FROM posts po WHERE po.projection_id = p.projection_id "
+    "AND po.kind = ? AND po.status = ?)"
+)
+
+
+def _result_from_row(row: tuple[object, ...]) -> ProjectionResult:
+    v: dict[str, object] = dict(zip(_RESULT_FIELDS, row, strict=True))
+
+    def line(prefix: str) -> StatLine | None:
+        if v[f"{prefix}_pts"] is None:
+            return None
+        return StatLine(
+            float(str(v[f"{prefix}_pts"])),
+            float(str(v[f"{prefix}_reb"])),
+            float(str(v[f"{prefix}_ast"])),
+        )
+
+    minutes = v["actual_minutes"]
+    return ProjectionResult(
+        projection_id=int(str(v["projection_id"])),
+        did_play=bool(v["did_play"]),
+        actual=line("actual"),
+        actual_minutes=None if minutes is None else float(str(minutes)),
+        error=line("err"),
+        evaluated_at=_from_text(str(v["evaluated_at"])),
+    )
+
+
 _POST_FIELDS = (
     "post_key kind game_id player_id eval_date projection_id content status run_id "
     "claimed_at sent_at failed_at discord_message_id error"
@@ -388,6 +421,40 @@ class SqliteStore:
             (projection_id,),
         ).fetchone()
         return None if row is None else _projection_from_row(row)
+
+    def projections_missing_results(self, model_name: str) -> list[StoredProjection]:
+        cols = ", ".join(f"p.{f}" for f in _PROJECTION_FIELDS)
+        rows = self._conn.execute(
+            f"SELECT {cols} FROM projections p JOIN games g ON g.game_id = p.game_id "
+            f"WHERE p.model_name = ? AND g.status = ? AND {_PUBLISHED} "
+            "AND NOT EXISTS (SELECT 1 FROM projection_results r "
+            "WHERE r.projection_id = p.projection_id) "
+            "ORDER BY g.tipoff_utc, p.projection_id",
+            (model_name, GameStatus.FINAL.value, PostKind.PREGAME.value, PostStatus.SENT.value),
+        ).fetchall()
+        return [_projection_from_row(r) for r in rows]
+
+    def season_results(
+        self, season: str, model_name: str, player_id: int, through: date
+    ) -> list[ProjectionResult]:
+        cols = ", ".join(f"r.{f}" for f in _RESULT_FIELDS)
+        rows = self._conn.execute(
+            f"SELECT {cols} FROM projection_results r "
+            "JOIN projections p ON p.projection_id = r.projection_id "
+            "JOIN games g ON g.game_id = p.game_id "
+            "WHERE p.model_name = ? AND p.player_id = ? AND g.season = ? "
+            f"AND g.game_date <= ? AND {_PUBLISHED} "
+            "ORDER BY g.game_date, p.projection_id",
+            (
+                model_name,
+                player_id,
+                season,
+                through.isoformat(),
+                PostKind.PREGAME.value,
+                PostStatus.SENT.value,
+            ),
+        ).fetchall()
+        return [_result_from_row(r) for r in rows]
 
     def save_result(self, result: ProjectionResult) -> None:
         _require_aware(result.evaluated_at, "evaluated_at")
