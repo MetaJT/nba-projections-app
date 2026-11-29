@@ -1,7 +1,7 @@
 # 07: Store posting-window query, back-to-back check, and team stats snapshots
 
 **Feature:** core
-**Status:** todo
+**Status:** merged (PR #13)
 
 ## Goal
 
