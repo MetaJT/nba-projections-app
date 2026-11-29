@@ -1,7 +1,7 @@
 # 08: Store status snapshots, projections, and results
 
 **Feature:** core
-**Status:** todo
+**Status:** merged (PR #14)
 
 ## Goal
 

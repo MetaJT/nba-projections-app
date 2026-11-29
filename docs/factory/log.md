@@ -15,3 +15,4 @@ One entry per ticket, added by the orchestrator when the ticket closes.
 | core/06-store-games-and-game-logs | core | yes | 0 | no | None (Jordan pre-approved ticket merges) |
 | core/04-config-loader | core | yes | 0 | no | Signed off on the amended ticket (R8 criteria) before it started |
 | core/07-store-window-b2b-team-stats | core | yes | 0 | no | None (Jordan pre-approved ticket merges) |
+| core/08-store-statuses-projections-results | core | yes | 0 | no | None (Jordan pre-approved ticket merges) |
