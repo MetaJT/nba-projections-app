@@ -1,0 +1,47 @@
+league_timezone = "America/New_York"   # NBA dates and season boundaries
+display_timezone = "America/New_York"  # tip-off times in messages, Eastern (decision D6)
+season_type = "Regular Season"         # regular season only (decision D9)
+
+[posting]                              # 45 to 75 minutes with the 30-minute cron (decision D4)
+window_min_minutes = 45
+window_max_minutes = 75
+
+[model]
+published = "baseline"
+
+[baseline]
+version = "1.0.0"
+window_weights = { last5 = 0.5, last15 = 0.3, season = 0.2 }
+back_to_back_minutes_factor = 0.96
+defense_shrink = 0.5      # 0 ignores opponent defense, 1 applies it fully
+pace_shrink = 1.0
+
+[[players]]
+id = 1629029
+name = "Luka Dončić"
+status_names = ["Luka Doncic", "Luka Dončić"]   # names used to match the status source
+
+[[players]]
+id = 1641705
+name = "Victor Wembanyama"
+status_names = ["Victor Wembanyama"]
+
+[[players]]
+id = 1628369
+name = "Jayson Tatum"
+status_names = ["Jayson Tatum"]
+
+[[players]]
+id = 203507
+name = "Giannis Antetokounmpo"
+status_names = ["Giannis Antetokounmpo"]
+
+[[players]]
+id = 1628983
+name = "Shai Gilgeous-Alexander"
+status_names = ["Shai Gilgeous-Alexander"]
+
+[[players]]
+id = 203999
+name = "Nikola Jokić"
+status_names = ["Nikola Jokic", "Nikola Jokić"]

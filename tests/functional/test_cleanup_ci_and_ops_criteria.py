@@ -1,0 +1,138 @@
+"""Validator tests for ticket core/02 (cleanup: CI hardening, collector rotation, ops notes).
+
+PyYAML reads the bare key `on` as True. Criterion 4 (no Node.js 20 annotation on the `ci`
+check run) cannot run inside pytest; its evidence is a `gh api` comment on the pull request.
+"""
+
+import re
+import shutil
+import subprocess
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+
+ROOT = Path(__file__).resolve().parents[2]
+WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
+COLLECTOR = ROOT / "telemetry" / "otel-collector.yaml"
+TELEMETRY_DOC = ROOT / "docs" / "ops" / "telemetry.md"
+SETTINGS_DOC = ROOT / "docs" / "ops" / "github-settings.md"
+SCAFFOLD_TESTS = ROOT / "tests" / "functional" / "test_scaffold_criteria.py"
+PYTEST_CMD = "pytest --cov=nba_bot --cov-branch --cov-fail-under=80"
+
+
+@pytest.fixture
+def workflow() -> dict[Any, Any]:
+    parsed = yaml.safe_load(WORKFLOW.read_text())
+    assert isinstance(parsed, dict)
+    return parsed
+
+
+@pytest.fixture
+def steps(workflow: dict[Any, Any]) -> list[dict[str, Any]]:
+    result: list[dict[str, Any]] = workflow["jobs"]["ci"]["steps"]
+    return result
+
+
+def _deploy_flow(text: str) -> str:
+    match = re.search(r"^#+\s*Deploy flow\s*$(.*?)(?=^#+\s|\Z)", text, re.M | re.S)
+    assert match, "no 'Deploy flow' section"
+    return " ".join(match.group(1).split())
+
+
+def test_criterion_1_gate_step_names_and_run_order(steps: list[dict[str, Any]]) -> None:
+    run_steps = [s for s in steps if "run" in s]
+    assert [s["run"] for s in run_steps] == [
+        'pip install -e ".[dev]"',
+        "ruff check .",
+        "ruff format --check .",
+        "mypy",
+        PYTEST_CMD,
+    ]
+    names = {s["run"]: s["name"] for s in run_steps}
+    assert names["ruff check ."] == "Gate 1, lint"
+    assert names["ruff format --check ."] == "Gate 1, format"
+    assert names["mypy"] == "Gate 2, types"
+    assert names[PYTEST_CMD] == "Gates 3 and 4, tests and coverage"
+
+
+def test_criterion_2_permissions_contents_read_only(workflow: dict[Any, Any]) -> None:
+    assert workflow["permissions"] == {"contents": "read"}
+    assert all("permissions" not in job for job in workflow["jobs"].values())
+
+
+def test_criterion_3_action_versions_current(steps: list[dict[str, Any]]) -> None:
+    uses = {s["uses"].split("@")[0]: s["uses"].split("@")[1] for s in steps if "uses" in s}
+    assert int(uses["actions/checkout"].lstrip("v").split(".")[0]) >= 5
+    assert int(uses["actions/setup-python"].lstrip("v").split(".")[0]) >= 6
+
+
+def test_criterion_5_name_job_and_triggers_unchanged(workflow: dict[Any, Any]) -> None:
+    assert workflow["name"] == "CI"
+    assert list(workflow["jobs"]) == ["ci"]
+    triggers = workflow[True]
+    assert "workflow_dispatch" in triggers
+    assert "pull_request" in triggers
+    assert not triggers["pull_request"]  # None or {}: no branch/path filters
+
+
+def test_criterion_6_scaffold_comment_fixed() -> None:
+    text = SCAFFOLD_TESTS.read_text()
+    assert "CI gates 1-2" in text
+    assert "CI gates 1-3" not in text
+
+
+def test_criterion_7_collector_rotation_and_rest_unchanged() -> None:
+    cfg = yaml.safe_load(COLLECTOR.read_text())
+    file_exp = cfg["exporters"]["file"]
+    assert file_exp["path"] == "telemetry/output/claude-code.json"
+    assert file_exp["rotation"]["max_megabytes"] == 10
+    assert file_exp["rotation"]["max_backups"] == 3
+    # Unchanged parts, pinned to the values on main before this ticket.
+    assert cfg["receivers"] == {"otlp": {"protocols": {"grpc": {"endpoint": "localhost:4317"}}}}
+    assert cfg["service"] == {
+        "pipelines": {
+            "metrics": {"receivers": ["otlp"], "exporters": ["file"]},
+            "logs": {"receivers": ["otlp"], "exporters": ["file"]},
+        }
+    }
+
+
+def test_criterion_8_telemetry_doc_states_rotation() -> None:
+    text = " ".join(TELEMETRY_DOC.read_text().split())
+    assert "10 MB" in text
+    assert re.search(r"keeps 3 older files", text)
+    assert "telemetry/output/" in text
+    assert re.search(r"rotated files.*never be committed", text)
+
+
+def test_criterion_9_deploy_flow_label_and_rerun() -> None:
+    section = _deploy_flow(SETTINGS_DOC.read_text())
+    assert "does not run when a label is added" in section
+    assert re.search(r"`ship` label .*on the pull request when CI completes", section)
+    assert "the orchestrator reruns the latest CI run as in step 4" in section
+
+
+def test_criterion_10_deploy_flow_github_token_no_push() -> None:
+    section = _deploy_flow(SETTINGS_DOC.read_text())
+    assert "GITHUB_TOKEN" in section
+    assert "does not trigger other workflows" in section
+    assert "no `push` event on `main`" in section
+
+
+@pytest.mark.skipif(
+    shutil.which("otelcol-contrib") is None
+    and not (Path.home() / ".local/bin/otelcol-contrib").exists(),
+    reason="otelcol-contrib not installed",
+)
+def test_criterion_11_otelcol_validate_exits_zero() -> None:
+    binary = shutil.which("otelcol-contrib") or str(Path.home() / ".local/bin/otelcol-contrib")
+    result = subprocess.run(
+        [binary, "validate", "--config", "telemetry/otel-collector.yaml"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr

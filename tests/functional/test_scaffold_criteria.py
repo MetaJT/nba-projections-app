@@ -42,7 +42,7 @@ def test_criterion_2_dependencies_pinned_and_exact() -> None:
     _assert_pinned(build)
     assert sorted(_name(r) for r in runtime) == ["nba-api", "requests"]
     assert sorted(_name(r) for r in dev) == sorted(
-        ["pytest", "pytest-cov", "ruff", "mypy", "types-requests"]
+        ["pytest", "pytest-cov", "ruff", "mypy", "types-requests", "pyyaml", "types-pyyaml"]
     )
     assert list(data["project"]["optional-dependencies"]) == ["dev"]
 
@@ -95,7 +95,7 @@ def test_criterion_1_package_installed() -> None:
     [["ruff", "check", "."], ["ruff", "format", "--check", "."], ["mypy"]],
     ids=lambda c: " ".join(c),
 )
-# Kept on purpose: CI gates 1-3 run the same commands, but this is the named test that maps
+# Kept on purpose: CI gates 1-2 run the same commands, but this is the named test that maps
 # scaffold/01 criterion 9 to a check, and it gives the same result locally before a push.
 def test_criterion_9_static_gates(cmd: list[str]) -> None:
     result = subprocess.run(

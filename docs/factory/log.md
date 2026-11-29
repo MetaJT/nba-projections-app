@@ -8,3 +8,15 @@ One entry per ticket, added by the orchestrator when the ticket closes.
 | scaffold/02-ci-workflow | scaffold | yes | 0 | no | None (Jordan pre-approved ticket merges into the feature branch) |
 | scaffold/03-ship-workflow-and-github-settings | scaffold | yes | 0 | no | None (Jordan pre-approved ticket merges into the feature branch) |
 | scaffold/04-telemetry-local-collector | scaffold | no | 1 (manual criterion 8 failed: project settings env not applied; design revised to launcher) | no | Asked for the manual checks to be run for him; approved PyYAML |
+| core/01-cleanup-test-tooling | core | no | 1 (reviewer sent validator test back: missing type hints in plugin string) | no | None (Jordan pre-approved ticket merges) |
+| core/02-cleanup-ci-and-ops | core | yes | 0 | no | None (Jordan pre-approved ticket merges) |
+| core/03-domain-clock-seasons | core | yes | 0 | no | None (Jordan pre-approved ticket merges) |
+| core/05-store-migrations-and-reference-data | core | no | 1 (reviewer sent code back: per-call writes not one transaction) | no | None (Jordan pre-approved ticket merges) |
+| core/06-store-games-and-game-logs | core | yes | 0 | no | None (Jordan pre-approved ticket merges) |
+| core/04-config-loader | core | yes | 0 | no | Signed off on the amended ticket (R8 criteria) before it started |
+| core/07-store-window-b2b-team-stats | core | yes | 0 | no | None (Jordan pre-approved ticket merges) |
+| core/08-store-statuses-projections-results | core | yes | 0 | no | None (Jordan pre-approved ticket merges) |
+| core/09-store-posts | core | yes | 0 | no | None (Jordan pre-approved ticket merges) |
+| core/10-store-published-results-queries | core | yes | 0 | no | None (Jordan pre-approved ticket merges) |
+| core/11-cleanup-launcher-and-ship-guards | core | yes | 0 | no | Asked for .claude/worktrees/ in .gitignore; decided ship label is his step (D14) |
+| core/12-cleanup-config-and-transactions | core | yes | 0 (ticket text reworded once by TPM; no PR send-back) | no | Signed off R12-R14 and the transaction fix |

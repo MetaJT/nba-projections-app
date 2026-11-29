@@ -1,10 +1,9 @@
 """Validator tests for ticket scaffold/02, one or more per acceptance criterion.
 
-PyYAML is not a project dependency (and pyproject.toml is out of scope for ticket 02), so
-this file reads the workflow with a small indentation-based parser. It supports only what
-ci.yml uses: nested mappings, lists of mappings, and scalar values. Criterion 6 (the `ci`
-check concluding success on the pull request) cannot be asserted from inside pytest; its
-evidence is a `gh pr checks` comment on the pull request.
+The workflow is read with yaml.safe_load. PyYAML (YAML 1.1) reads the bare key `on` as the
+boolean True, so the triggers are looked up under that key. Criterion 6 (the `ci` check
+concluding success on the pull request) cannot be asserted from inside pytest; its evidence
+is a `gh pr checks` comment on the pull request.
 """
 
 import re
@@ -12,98 +11,64 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
-
-_KEY = re.compile(r"^([^\s:][^:]*?):(?:\s+(.*))?$")
-
-
-def _scalar(text: str) -> str | None:
-    text = text.strip()
-    if len(text) >= 2 and text[0] == text[-1] and text[0] in "\"'":
-        return text[1:-1]
-    if text == "":
-        return None
-    return text
+FILTERS = ("branches", "branches-ignore", "paths", "paths-ignore")
 
 
-def _lines(raw: str) -> list[tuple[int, str]]:
-    out: list[tuple[int, str]] = []
-    for line in raw.splitlines():
-        if not line.strip() or line.lstrip().startswith("#"):
-            continue
-        out.append((len(line) - len(line.lstrip()), line.strip()))
-    return out
-
-
-def _parse(lines: list[tuple[int, str]], pos: int, indent: int) -> tuple[Any, int]:
-    if lines[pos][1].startswith("- "):
-        items: list[Any] = []
-        while pos < len(lines) and lines[pos][0] == indent and lines[pos][1].startswith("- "):
-            # Rewrite "- key: v" as a mapping line indented two columns further.
-            lines[pos] = (indent + 2, lines[pos][1][2:])
-            item, pos = _parse(lines, pos, indent + 2)
-            items.append(item)
-        return items, pos
-    mapping: dict[str, Any] = {}
-    while pos < len(lines) and lines[pos][0] == indent:
-        match = _KEY.match(lines[pos][1])
-        assert match, f"unparseable line: {lines[pos][1]!r}"
-        key, value = match.group(1), match.group(2)
-        pos += 1
-        if value is None and pos < len(lines) and lines[pos][0] > indent:
-            mapping[key], pos = _parse(lines, pos, lines[pos][0])
-        elif value is None and pos < len(lines) and lines[pos][1].startswith("- "):
-            mapping[key], pos = _parse(lines, pos, lines[pos][0])
-        else:
-            mapping[key] = _scalar(value or "")
-    return mapping, pos
-
-
-@pytest.fixture(scope="module")
+@pytest.fixture
 def raw() -> str:
     return WORKFLOW.read_text()
 
 
-@pytest.fixture(scope="module")
-def workflow(raw: str) -> dict[str, Any]:
-    parsed, _ = _parse(_lines(raw), 0, 0)
+@pytest.fixture
+def workflow(raw: str) -> dict[Any, Any]:
+    parsed = yaml.safe_load(raw)
     assert isinstance(parsed, dict)
     return parsed
 
 
-@pytest.fixture(scope="module")
-def steps(workflow: dict[str, Any]) -> list[dict[str, Any]]:
+@pytest.fixture
+def steps(workflow: dict[Any, Any]) -> list[dict[str, Any]]:
     result: list[dict[str, Any]] = workflow["jobs"]["ci"]["steps"]
+    assert isinstance(result, list)
+    assert all(isinstance(s, dict) for s in result)
     return result
 
 
-def test_parser_reads_steps_as_list_of_mappings(steps: list[dict[str, Any]]) -> None:
-    assert len(steps) >= 5
-    assert all(isinstance(s, dict) for s in steps)
-
-
-def test_criterion_1_name_and_triggers(workflow: dict[str, Any]) -> None:
-    assert workflow["name"] == "CI"
-    # YAML 1.1 loaders read the bare key `on` as True; accept either spelling.
-    triggers = workflow.get("on", workflow.get("true"))
+def _triggers(workflow: dict[Any, Any]) -> dict[str, Any]:
+    # YAML 1.1: the bare key `on` parses as True.
+    triggers = workflow[True] if True in workflow else workflow["on"]
     assert isinstance(triggers, dict)
+    return triggers
+
+
+def test_criterion_1_name_and_triggers(workflow: dict[Any, Any]) -> None:
+    assert workflow["name"] == "CI"
+    triggers = _triggers(workflow)
     assert "workflow_dispatch" in triggers
     assert "pull_request" in triggers
     pr = triggers["pull_request"]
     if pr is not None:
-        for forbidden in ("branches", "branches-ignore", "paths", "paths-ignore"):
+        for forbidden in FILTERS:
             assert forbidden not in pr
 
 
+def test_criterion_1_triggers_are_exactly_pull_request_and_dispatch(
+    workflow: dict[Any, Any],
+) -> None:
+    assert set(_triggers(workflow)) == {"pull_request", "workflow_dispatch"}
+
+
 def test_criterion_1_no_filters_anywhere_in_file(raw: str) -> None:
-    for forbidden in ("branches", "branches-ignore", "paths", "paths-ignore"):
+    for forbidden in FILTERS:
         assert not re.search(rf"^\s*{forbidden}\s*:", raw, re.MULTILINE), forbidden
 
 
 def test_criterion_2_exactly_one_job_named_ci_on_ubuntu_latest(
-    workflow: dict[str, Any],
+    workflow: dict[Any, Any],
 ) -> None:
     jobs = workflow["jobs"]
     assert list(jobs) == ["ci"]

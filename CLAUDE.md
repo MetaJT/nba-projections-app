@@ -58,7 +58,9 @@ Escalation: each time a pull request is sent back counts as one round. After the
 round on the same pull request, stop and bring it to Jordan with a summary of each round.
 
 After every worker run, add one line to docs/factory/runs.jsonl: ticket, feature, worker,
-model, round, result (passed, sent back, or escalated), and the reason if it was sent back.
+model, round, result (passed, sent back, or escalated), the reason if it was sent back, and
+started_at and ended_at (UTC, ISO 8601, e.g. 2026-11-28T22:40:00Z) for the worker run, so
+telemetry records can be matched to the worker that produced them.
 
 Log entry for each ticket: ticket and feature, passed first time (yes or no), number of
 rounds, escalated (yes or no), and where Jordan stepped in.
