@@ -1,10 +1,41 @@
 """The Store protocol: every read and write the bot makes goes through it."""
 
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Protocol
 
-from nba_bot.domain import PlayerGameLog, PlayerInfo, ScheduledGame, Team, TeamSeasonStats
+from nba_bot.domain import (
+    PlayerGameLog,
+    PlayerInfo,
+    PlayerStatus,
+    Projection,
+    ScheduledGame,
+    StatLine,
+    Team,
+    TeamSeasonStats,
+)
+
+
+class StoreConflictError(Exception):
+    """A write would break a stored invariant; raised before anything is changed."""
+
+
+@dataclass(frozen=True)
+class StoredProjection:
+    projection_id: int
+    projection: Projection
+    created_at: datetime
+
+
+@dataclass(frozen=True)
+class ProjectionResult:
+    projection_id: int
+    did_play: bool
+    actual: StatLine | None
+    actual_minutes: float | None
+    error: StatLine | None  # actual - projected
+    evaluated_at: datetime
 
 
 class Store(Protocol):
@@ -50,3 +81,12 @@ class Store(Protocol):
     def last_fetched(self, resource: str) -> datetime | None: ...
 
     def mark_fetched(self, resource: str, at: datetime) -> None: ...
+
+    # status, projections, results
+    def record_status(self, game_id: str, status: PlayerStatus) -> None: ...
+
+    def save_projection(self, projection: Projection, at: datetime) -> int: ...
+
+    def get_projection(self, projection_id: int) -> StoredProjection | None: ...
+
+    def save_result(self, result: ProjectionResult) -> None: ...

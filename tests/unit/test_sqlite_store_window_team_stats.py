@@ -244,4 +244,10 @@ def test_store_protocol_new_methods() -> None:
     for name, params in expected.items():
         assert list(inspect.signature(getattr(Store, name)).parameters)[1:] == params
     public = [n for n in vars(Store) if not n.startswith("_")]
-    assert len(public) == 16
+    sixteen = {
+        "upsert_teams", "get_team", "upsert_players", "get_player", "upsert_games",
+        "get_game", "games_tipping_between", "games_on", "team_played_on",
+        "upsert_player_game_logs", "player_logs_before", "get_game_log",
+        "save_team_stats", "team_stats_as_of", "last_fetched", "mark_fetched",
+    }  # fmt: skip
+    assert sixteen <= set(public)

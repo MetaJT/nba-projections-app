@@ -145,3 +145,21 @@ def test_construct_explicit() -> None:
     assert ScheduledGame("g", "2026-27", DAY, NOW, 1, 2, GameStatus.SCHEDULED).home_team_id == 1
     assert TeamSeasonStats(1, "2026-27", 10, 1.0, 2.0, 3.0, 4.0, 5.0).games_played == 10
     assert PlayerStatus(1, StatusLevel.OUT, None, "s", NOW).level == "out"
+
+
+def test_projection_fields_and_frozen() -> None:
+    from nba_bot.domain import Projection
+
+    names = [f.name for f in dataclasses.fields(Projection)]
+    assert names == [
+        "player_id",
+        "game_id",
+        "model_name",
+        "model_version",
+        "stats",
+        "expected_minutes",
+        "details",
+    ]
+    p = Projection(1, "g", "baseline", "1.0.0", StatLine(1.0, 2.0, 3.0), 30.0, {"a": 1.0})
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        p.player_id = 2  # type: ignore[misc]
