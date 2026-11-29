@@ -3,10 +3,11 @@
 Jordan applies these settings. No worker applies them. This file names secrets only and
 never holds a value or URL.
 
-## 1. Create the `ship` label
+## 1. Delete the `ship` label
 
-Create a label named `ship`. Apply it before the first feature-to-`main` merge by
-`ship.yml`.
+The `ship` label is no longer used (decision D15). Delete it after feature 3
+(`data-providers`) has merged into `main`; feature 3's own merge is the last one that uses
+it. Nothing else replaces it in the settings: `/approved` needs no setup.
 
 ## 2. Allow Actions to create and approve pull requests
 
@@ -27,8 +28,9 @@ Rules for `main`, exactly these four:
 - Block force pushes.
 - Block deletion.
 
-The `ship` label is the human gate in place of an approval. Only users with write access
-can apply it.
+Jordan's `/approved` comment is the human gate in place of an approval. `ship.yml` accepts
+it only from the repository owner's account, so a comment from anyone else does nothing.
+The ruleset is unchanged by this: 0 approvals, `ci` required, branches up to date.
 
 The ruleset targets `main` only. It does not target `bot-data`, so `GITHUB_TOKEN` can
 force-push that branch.
@@ -46,36 +48,31 @@ Add an Actions secret named `DISCORD_WEBHOOK_URL_STAGING`. Apply it before featu
 ## Deploy flow
 
 1. After the last ticket merges and the validator's end-to-end run passes on the feature
-   branch, the orchestrator opens a pull request `feature/<name>` into `main`. The
-   orchestrator never adds the `ship` label.
-2. Jordan reviews the pull request. Adding the `ship` label is his approval. Only Jordan
-   adds it.
-3. If CI is still running when the label is added, nothing else is needed: `ship.yml` runs
-   when CI completes and merges the pull request if CI passed.
-4. If CI had already finished when the label was added, `ship.yml` has already run and
-   skipped the merge, and CI does not rerun on label changes. Jordan tells the
-   orchestrator he has labeled the pull request, and the orchestrator reruns the latest CI
-   run for the pull request's head commit:
+   branch, the orchestrator opens a pull request `feature/<name>` into `main`, waits for
+   the `ci` check to finish (`gh pr checks <number> --watch`), and tells Jordan the pull
+   request is ready, with the CI result. The orchestrator never comments `/approved`.
+2. Jordan reviews the pull request and comments `/approved` in its conversation. That
+   comment is his approval and starts the merge. `ship.yml` checks that the comment is his,
+   that the pull request is `feature/*` into `main` from this repository, and that `ci`
+   passed on the pull request's current head commit, then merges that exact commit and
+   replies `Merged <sha> into main.`
+3. If CI is still running or failed, or GitHub refuses the merge, `ship.yml` replies with
+   the reason and does nothing else. An `/approved` that did not merge is not remembered.
+   Once `ci` has passed on the current head, Jordan comments `/approved` again.
+4. If `main` has moved since CI passed, the up-to-date rule blocks the merge. The
+   orchestrator updates the feature branch from `main`; the push starts a new CI run, and
+   the orchestrator tells Jordan when it has passed. Jordan comments `/approved` again,
+   because the head is a new commit.
+5. To withhold approval, do not comment. Editing or deleting a comment does nothing, and
+   only a new comment whose whole text is `/approved` (any letter case, surrounding spaces
+   ignored) counts. Review comments and review summaries do not count.
 
-   ```
-   gh run list --workflow CI --branch feature/<name> --event pull_request --limit 1 --json databaseId,headSha
-   gh pr view <number> --json headRefOid    # must equal headSha above
-   gh run rerun <databaseId>
-   ```
+Feature 1 is the exception: it was merged by hand after Jordan's approval. Feature 3
+(`data-providers`) is merged by the previous `ship.yml` (the `ship` label), because the
+`/approved` workflow only takes effect once it is on `main`.
 
-   When the rerun completes, `ship.yml` runs again, reads the label at run time, and merges.
-   Do not start CI with "Run workflow" (workflow_dispatch): `ship.yml` ignores runs that did
-   not come from a pull request.
-5. If `main` has moved since CI passed, the up-to-date rule blocks the merge. The
-   orchestrator updates the feature branch from `main` instead of rerunning; the push starts
-   a new CI run, and `ship.yml` runs when it completes.
-6. To withdraw approval before the merge, remove the `ship` label.
-
-Feature 1 is the exception: it is merged by hand after Jordan's approval.
-
-- `ci.yml` does not run when a label is added, so `ship.yml` only sees the `ship` label if
-  it is on the pull request when CI completes. If Jordan adds the label after CI finished,
-  the orchestrator reruns the latest CI run as in step 4.
+- No CI rerun is ever needed for approval. Do not use "Run workflow" on CI for this;
+  `ship.yml` reads the `ci` check on the pull request's head commit and nothing else.
 - A merge made by `ship.yml` uses `GITHUB_TOKEN`, so it does not trigger other workflows:
   there is no `push` event on `main` after it. Scheduled workflows are unaffected because
   they read `main` when they run, but a future workflow triggered by `push` to `main` will
