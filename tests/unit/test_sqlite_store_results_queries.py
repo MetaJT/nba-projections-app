@@ -191,8 +191,8 @@ def test_season_results_empty() -> None:
 
 
 def test_store_protocol_methods_and_schema() -> None:
-    store: Store = SqliteStore(":memory:")
-    assert store is not None
+    _store: Store = SqliteStore(":memory:")
+    # mypy checks that SqliteStore conforms to Store; nothing to assert at runtime.
     expected = {
         "upsert_teams": ["teams"],
         "get_team": ["team_id"],

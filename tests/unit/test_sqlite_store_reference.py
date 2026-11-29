@@ -1,7 +1,6 @@
 """Unit tests for SqliteStore reference data and fetch_log methods."""
 
 import inspect
-import sqlite3
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -9,7 +8,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from nba_bot.domain import PlayerInfo, Team
-from nba_bot.storage.base import Store
+from nba_bot.storage.base import Store, StoreError
 from nba_bot.storage.sqlite_store import SqliteStore
 
 NUGGETS = Team(1610612743, "DEN", "Denver Nuggets")
@@ -85,8 +84,8 @@ def test_mark_fetched_stores_utc_text() -> None:
 
 
 def test_store_protocol_signatures() -> None:
-    store: Store = SqliteStore(":memory:")
-    assert store is not None
+    _store: Store = SqliteStore(":memory:")
+    # mypy checks that SqliteStore conforms to Store; nothing to assert at runtime.
     expected = {
         "upsert_teams": ["teams"],
         "get_team": ["team_id"],
@@ -112,7 +111,7 @@ def test_no_sqlite_outside_storage() -> None:
 def test_upsert_teams_is_atomic() -> None:
     store = SqliteStore(":memory:")
     bad = Team(2, None, "x")  # type: ignore[arg-type]
-    with pytest.raises(sqlite3.IntegrityError):
+    with pytest.raises(StoreError):
         store.upsert_teams([Team(1, "A", "a"), bad])
     assert store.get_team(1) is None
 
@@ -120,6 +119,6 @@ def test_upsert_teams_is_atomic() -> None:
 def test_upsert_players_is_atomic() -> None:
     store = SqliteStore(":memory:")
     bad = PlayerInfo(2, None, None)  # type: ignore[arg-type]
-    with pytest.raises(sqlite3.IntegrityError):
+    with pytest.raises(StoreError):
         store.upsert_players([PlayerInfo(1, "A", None), bad], datetime(2026, 11, 28, tzinfo=UTC))
     assert store.get_player(1) is None

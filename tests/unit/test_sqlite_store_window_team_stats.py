@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from nba_bot.domain import GameStatus, ScheduledGame, TeamSeasonStats
-from nba_bot.storage.base import Store
+from nba_bot.storage.base import Store, StoreError
 from nba_bot.storage.migrations import MIGRATIONS
 from nba_bot.storage.sqlite_store import SqliteStore
 
@@ -209,7 +209,7 @@ def test_save_team_stats_stores_utc_for_non_utc_at() -> None:
 def test_save_team_stats_is_one_transaction() -> None:
     store = SqliteStore(":memory:")
     bad = replace(_stats(2), season=None)  # type: ignore[arg-type]
-    with pytest.raises(sqlite3.IntegrityError):
+    with pytest.raises(StoreError):
         store.save_team_stats([_stats(1), bad], date(2026, 11, 28), AT)
     assert _rows(store, "SELECT * FROM team_stats") == []
     assert not store._conn.in_transaction
@@ -233,8 +233,8 @@ def test_team_stats_as_of_is_per_season() -> None:
 
 
 def test_store_protocol_new_methods() -> None:
-    store: Store = SqliteStore(":memory:")
-    assert store is not None
+    _store: Store = SqliteStore(":memory:")
+    # mypy checks that SqliteStore conforms to Store; nothing to assert at runtime.
     expected = {
         "games_tipping_between": ["start_utc", "end_utc"],
         "team_played_on": ["team_id", "game_date"],

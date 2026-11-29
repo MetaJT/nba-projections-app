@@ -230,8 +230,8 @@ def test_base_types() -> None:
 
 
 def test_store_protocol_new_methods() -> None:
-    store: Store = SqliteStore(":memory:")
-    assert store is not None
+    _store: Store = SqliteStore(":memory:")
+    # mypy checks that SqliteStore conforms to Store; nothing to assert at runtime.
     expected = {
         "record_status": ["game_id", "status"],
         "save_projection": ["projection", "at"],

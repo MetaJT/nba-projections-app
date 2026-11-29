@@ -78,7 +78,7 @@ def _zone(raw: Mapping[str, Any], key: str, path: Path) -> ZoneInfo:
     name = _get(raw, key, "")
     try:
         return ZoneInfo(name)
-    except (ZoneInfoNotFoundError, ValueError) as exc:
+    except (ZoneInfoNotFoundError, ValueError, OSError) as exc:
         raise ConfigError(f"{path}: unknown time zone in {key}: {name!r}") from exc
 
 
