@@ -9,6 +9,8 @@ from nba_bot.domain import (
     PlayerGameLog,
     PlayerInfo,
     PlayerStatus,
+    PostKind,
+    PostStatus,
     Projection,
     ScheduledGame,
     StatLine,
@@ -19,6 +21,24 @@ from nba_bot.domain import (
 
 class StoreConflictError(Exception):
     """A write would break a stored invariant; raised before anything is changed."""
+
+
+@dataclass(frozen=True)
+class PostRecord:
+    post_key: str
+    kind: PostKind
+    content: str
+    status: PostStatus
+    run_id: str
+    claimed_at: datetime
+    game_id: str | None = None
+    player_id: int | None = None
+    eval_date: date | None = None
+    projection_id: int | None = None
+    sent_at: datetime | None = None
+    failed_at: datetime | None = None
+    discord_message_id: str | None = None
+    error: str | None = None
 
 
 @dataclass(frozen=True)
@@ -90,3 +110,18 @@ class Store(Protocol):
     def get_projection(self, projection_id: int) -> StoredProjection | None: ...
 
     def save_result(self, result: ProjectionResult) -> None: ...
+
+    # posts
+    def get_post(self, post_key: str) -> PostRecord | None: ...
+
+    def claim_post(self, post: PostRecord) -> bool: ...
+
+    def claimed_posts(self, run_id: str) -> list[PostRecord]: ...
+
+    def abandon_stale_claims(self, current_run_id: str) -> int: ...
+
+    def mark_sent(self, post_key: str, message_id: str, at: datetime) -> None: ...
+
+    def mark_failed(self, post_key: str, error: str, at: datetime) -> None: ...
+
+    def sent_pregame_posts_on(self, game_date: date) -> list[PostRecord]: ...
