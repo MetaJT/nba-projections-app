@@ -7,6 +7,10 @@ docs/factory/warnings.md; those changes are listed in section 7.5 and need Jorda
 sign-off before the TPM cuts tickets 07 to 09. The two factory questions that were open
 are decided (D11 worker attribution and D13, section 7.2); none are open (7.3). D14
 (Jordan adds the `ship` label as his approval) was added the same day.
+**Revised 2026-11-29, pending Jordan's sign-off:** D15 replaces D14 (a `/approved` comment
+from Jordan merges a feature pull request; section 2.6), and R15 to R18 (section 7.5)
+settle the store-error, naive-datetime, time-zone and rollback rows from the core reviews.
+Both are built in feature 3 (section 8). One new open question is in 7.3.
 **Source:** docs/PRD.md (v1)
 
 ---
@@ -54,9 +58,9 @@ the scheduled workflows run from `main`.
 - **Delivery:** Discord webhook (not a bot token). One channel, no extra package, and a
   webhook cannot read or act on the server.
 - **Automatic feature-to-main merge** (open item in docs/factory/design.md): a `ship.yml`
-  workflow that merges a labeled `feature/*` pull request into `main` after the CI
-  workflow passes on it (section 2.6). Jordan adds the `ship` label as his approval
-  (decision D14).
+  workflow that merges a `feature/*` pull request into `main` when Jordan comments
+  `/approved` on it and the `ci` check has passed on its head commit (section 2.6,
+  decision D15, which replaces the `ship` label of D14).
 
 Jordan's decisions on the questions this design raised (injury source, posting window,
 at-most-once, repository visibility, and others) are listed in section 7.2.
@@ -117,7 +121,7 @@ tests/
   fixtures/                     saved sample data (section 6.2)
 .github/workflows/
   ci.yml                        the four CI gates, on every pull request
-  ship.yml                      automatic merge of a feature branch into main
+  ship.yml                      merges a feature branch into main on Jordan's /approved comment
   pregame.yml                   every 30 minutes during game hours
   morning.yml                   daily ingest and eval
   probe.yml                     workflow_dispatch only; runs `probe` against the real sources
@@ -264,71 +268,187 @@ named `ci`, Python 3.12, pip cache, `pip install -e ".[dev]"`, then:
 4. coverage: `pytest --cov=nba_bot --cov-branch --cov-fail-under=80` (steps 3 and 4 are one
    command; the job fails if either fails)
 
-**`ship.yml`** (automatic merge of a finished feature into `main`):
+**`ship.yml`** (merge of a finished feature into `main` on Jordan's approval, decision
+D15; replaces the `ship` label and CI-rerun design of D14):
 
-- Trigger: `workflow_run` for workflow `CI`, type `completed`.
-- Proceeds only if all of these hold (each is a numbered guard comment in the file):
-  1. the run concluded `success`;
-  2. it came from a `pull_request` event;
-  3. its head branch matches `feature/*`;
-  4. its head repository is this repository
-     (`github.event.workflow_run.head_repository.full_name == github.repository`), so a
-     fork's branch named `feature/*` never qualifies;
-  5. `pull_requests[0].head.sha` equals `workflow_run.head_sha`, because GitHub lists open
-     pull requests matching the head branch or sha, not necessarily the one CI tested; if
-     they differ the job logs one line and exits 0 without merging;
-  6. the pull request's base is `main`;
-  7. the pull request has the label `ship`.
-  Guards 1 to 4 go in the job `if:`; 5 to 7 in the step, before the merge command.
-- Runs `gh pr merge <number> --merge --match-head-commit <tested sha>`, so only the exact
-  commit CI tested is merged.
-- `permissions: contents: write, pull-requests: write`.
+- **Trigger:** `issue_comment`, `types: [created]` only. GitHub runs `issue_comment`
+  workflows from the copy of the file on the default branch (`main`), never from the pull
+  request's branch, so a pull request cannot change its own approval path: edits to
+  `ship.yml` on a feature branch take effect only after that branch is merged. There is no
+  `workflow_run`, `pull_request`, `pull_request_target`, label, or `workflow_dispatch`
+  trigger. Edited and deleted comments start nothing (`edited` and `deleted` are not
+  listed). Review comments and review bodies are other events and are ignored; only a
+  comment in the pull request's conversation counts.
+- **No standing approval.** `/approved` acts once, at the moment it is posted, on the pull
+  request's head commit at that moment. If the merge cannot happen then, the workflow
+  says why in a comment and nothing is remembered; Jordan comments `/approved` again
+  later. So there is no state to withdraw and no approval that can carry over to a commit
+  Jordan has not seen.
+- **Job `if:`** (expressions only, no shell; numbered guard comments in the file):
+  1. the comment is on a pull request (`github.event.issue.pull_request` is set);
+  2. the commenter is the repository owner:
+     `github.event.comment.user.login == github.repository_owner`;
+  3. cheap pre-filter: `contains(github.event.comment.body, '/approved')`, so ordinary
+     comments do not start a runner. Guard 4 is the real body check.
+  A comment failing guards 1 to 3 skips the job silently (no comment).
+- **Step guards** (in `run:`, before the merge, in this order). Every event field and every
+  value read from the API reaches the shell only through `env:` (`COMMENT_BODY`,
+  `PR_NUMBER`, `GH_REPO`, and so on), never through `${{ }}` inside `run:`, because comment
+  bodies and branch names are user-controlled text. The comment body is never echoed into
+  a log line or a comment.
+  4. **Exact body.** Remove every carriage return, strip leading and trailing whitespace
+     (spaces, tabs, newlines), and lowercase; the result must equal `/approved` exactly.
+     So `/approved`, ` /Approved \n` and `/APPROVED` match; `/approved please`,
+     `please /approved`, `/ approved` and a quoted reply do not. No match: exit 0 silently.
+  5. **Pull request shape**, read at run time with
+     `gh pr view "$PR_NUMBER" --json state,baseRefName,headRefName,headRefOid,isCrossRepository`:
+     `state` is `OPEN`, `baseRefName` is `main`, `headRefName` starts with `feature/`,
+     `isCrossRepository` is `false` (same-repository guard; a fork's `feature/*` never
+     qualifies). A value that does not match: refusal comment, exit 0. The `gh pr view`
+     call itself failing: exit 1 (the step runs under `bash -e`; no merge is attempted).
+  6. **Head sha.** `HEAD_SHA` is `headRefOid` from guard 5 and must be non-empty and 40 hex
+     characters; otherwise refusal comment, exit 1 (fail closed; this also settles the
+     core/11 empty-sha warning, since an empty sha can never reach the merge).
+  7. **`ci` passed on that exact sha.** The comment carries no CI result, so the step reads
+     `gh api "repos/$GH_REPO/commits/$HEAD_SHA/check-runs?check_name=ci&filter=latest"` and
+     keeps check runs whose `app.slug` is `github-actions`. If none: refusal "CI has not
+     run on <sha>". If the newest (highest `id`) is not `completed`: refusal "CI is still
+     running on <sha>; comment /approved again after it passes". If it is `completed` and
+     `conclusion` is not `success`: refusal "CI concluded <conclusion> on <sha>; not
+     merging". All three exit 0. The newest run is used because a rerun after a failure
+     adds a new check run, and it is what the ruleset's required `ci` check also reads.
+- **Merge:** `gh pr merge "$PR_NUMBER" --merge --match-head-commit "$HEAD_SHA"`. If a push
+  landed after guard 5, `--match-head-commit` makes GitHub refuse; if `main` moved (D13),
+  the up-to-date rule refuses. On a refused merge the step posts a refusal comment with a
+  link to the run and exits 1 (the run shows red). The ruleset still enforces the `ci`
+  check and the up-to-date rule independently; guard 7 exists to give Jordan a clear
+  reason and to fail closed, not as the only check.
+- **Comments the workflow posts** (`gh pr comment "$PR_NUMBER" --body "..."`, text built
+  only from fixed words, the sha, and the run URL `$GITHUB_SERVER_URL/$GH_REPO/actions/runs/$GITHUB_RUN_ID`):
+  on success `Merged <sha> into main.`; on each refusal one line naming the guard that
+  failed. No comment for guards 1 to 4. Comments made with `GITHUB_TOKEN` do not trigger
+  workflows, and guard 2 would skip them anyway.
+- **Permissions** (top-level; everything not listed is none): `contents: write` (merge),
+  `pull-requests: write` (read the pull request, merge, post the comment; a pull request
+  comment goes through the issues API, which accepts `pull-requests: write`),
+  `checks: read` (check-runs API).
+- **Concurrency:** `group: ship-${{ github.event.issue.number }}`,
+  `cancel-in-progress: false`, so two quick `/approved` comments run one after the other;
+  the second finds the pull request closed (guard 5) and posts a refusal.
 
-Deploy flow per feature (decision D14):
+Why `comment.user.login == github.repository_owner` and not `author_association ==
+'OWNER'`: both come from GitHub, not from the comment text, so neither can be forged by a
+commenter. The login check names exactly one account (Jordan's; the repository is owned by
+his user account). `author_association` is a coarser class whose meaning changes if the
+repository ever moves to an organization (`OWNER` would then mean every org owner, or the
+field turns into `MEMBER`), while the login check fails closed in that case (an org's login
+never authors a comment). A rename of Jordan's account renames `repository_owner` too, so
+the check follows him.
+
+Deploy flow per feature (decision D15). The exact replacement text for
+`docs/ops/github-settings.md` is in "github-settings.md text for D15" below; the steps
+are:
 
 1. After the last ticket merges and the validator's end-to-end run passes on the feature
-   branch, the orchestrator opens a pull request `feature/<name>` into `main`. It never
-   adds the `ship` label. CI runs on the pull request.
-2. Jordan reviews the pull request. Adding the `ship` label is his approval; only Jordan
-   adds it.
-3. If CI is still running when he adds the label, nothing else is needed: `ship.yml` runs
-   when CI completes and merges on success.
-4. If CI had already finished when he added the label, `ship.yml` already ran and exited
-   without merging (no label at that time), and `ci.yml` does not run on label events. Jordan
-   tells the orchestrator he has labeled the pull request, and the orchestrator reruns the
-   latest `CI` run for the pull request's head commit:
-   `gh run list --workflow CI --branch feature/<name> --event pull_request --limit 1 --json databaseId,headSha`,
-   checks that `headSha` equals the pull request's head (`gh pr view <number> --json headRefOid`),
-   then `gh run rerun <databaseId>`. When the rerun completes, GitHub sends a new
-   `workflow_run` `completed` event and `ship.yml` runs again.
-5. If `main` moved after CI passed (D13), the orchestrator updates the feature branch from
-   `main` instead of rerunning; the push starts a fresh CI run on the new head, and
-   `ship.yml` runs when it completes. No rerun is needed in that case.
+   branch, the orchestrator opens a pull request `feature/<name>` into `main`, waits for
+   the `ci` check to finish (`gh pr checks <number> --watch`), and tells Jordan the pull
+   request is ready, with the CI result. The orchestrator never posts `/approved`.
+2. Jordan reviews the pull request and comments `/approved`. That comment is his approval
+   and the merge: `ship.yml` merges the head commit if `ci` passed on it, and replies
+   `Merged <sha> into main.`
+3. If CI was still running, had failed, or the merge was refused, `ship.yml` replies with
+   the reason and does nothing else. After the cause is fixed and `ci` has passed on the
+   pull request's current head, Jordan comments `/approved` again.
+4. If `main` moved after CI passed (D13), the orchestrator updates the feature branch from
+   `main`; the push starts a new CI run, and the orchestrator tells Jordan when it has
+   passed. Jordan comments `/approved` again, because the head is a new commit.
+5. To withdraw before commenting, Jordan does not comment. There is nothing to withdraw
+   afterwards: an `/approved` that did not merge is not remembered, and editing or deleting
+   a comment does nothing.
 
-Why the rerun works: a rerun keeps the original run's event (`pull_request`), head branch,
-head repository, and head sha, so guards 1 to 6 evaluate the same as for a first run. The
-label (guard 7) is not taken from the event payload; `ship.yml` reads it at run time with
-`gh pr view <number> --json labels`, so the rerun sees the label Jordan added. The
-orchestrator must not use `workflow_dispatch` to rerun CI: that run's event is
-`workflow_dispatch`, which fails guard 2, so `ship.yml` would never merge it. If Jordan
-removes the label before the rerun completes, `ship.yml` does not merge, which is the
-intended way to withdraw approval.
+No CI rerun is ever needed for approval, and `workflow_dispatch` runs of CI are irrelevant
+to `ship.yml`. A merge by `ship.yml` uses `GITHUB_TOKEN`, so there is no `push` event on
+`main` after it.
 
 The first feature (the scaffold) is merged into `main` by hand after Jordan's approval,
-because `ship.yml` only runs once it exists on `main`.
+because `ship.yml` only runs once it exists on `main`. **Cutover:** the D15 `ship.yml` is
+built in feature 3, so feature 3's own pull request into `main` is still merged by the D14
+`ship.yml` on `main` (the `ship` label, plus the orchestrator's CI rerun if needed), or by
+hand by Jordan. From the first feature after feature 3, `/approved` is the only path.
+Jordan deletes the `ship` label after feature 3 merges.
 
-`docs/ops/github-settings.md` lists the one-time settings Jordan applies: create the `ship`
-label, add the `DISCORD_WEBHOOK_URL` secret, set Actions workflow permissions to allow
-`GITHUB_TOKEN` to create and approve pull requests, and a branch ruleset on `main` that
-requires a pull request, requires the `ci` status check to pass, requires branches to be
-up to date before merging (decision D13, applied 2026-11-28), blocks force pushes, and
-blocks deletion. Because of the up-to-date rule, if `main` moves after CI passed on a
-feature pull request, that pull request must be updated from `main` and CI must pass
-again on the new head before `ship.yml` can merge it; the rerun triggers `ship.yml` again
-through `workflow_run`. The repository is public (decision D7), so rulesets are available on
-GitHub Free. The ruleset is a required setting, not optional; Jordan applies it right
-after feature 1 merges (the `ci` check must exist before it can be required). The
-`bot-data` branch is excluded from the ruleset so `GITHUB_TOKEN` can force-push it.
+`docs/ops/github-settings.md` lists the one-time settings Jordan applies: add the
+`DISCORD_WEBHOOK_URL` secret, set Actions workflow permissions to allow `GITHUB_TOKEN` to
+create and approve pull requests, and a branch ruleset on `main` that requires a pull
+request (0 approvals), requires the `ci` status check to pass, requires branches to be up
+to date before merging (decision D13, applied 2026-11-28), blocks force pushes, and blocks
+deletion. The ruleset is unchanged by D15. Because of the up-to-date rule, if `main` moves
+after CI passed on a feature pull request, that pull request must be updated from `main`,
+CI must pass on the new head, and Jordan comments `/approved` again. The repository is
+public (decision D7), so rulesets are available on GitHub Free, and anyone can comment;
+guard 2 makes every other commenter's comment a skipped job. The ruleset is a required
+setting, not optional; Jordan applies it right after feature 1 merges (the `ci` check must
+exist before it can be required). The `bot-data` branch is excluded from the ruleset so
+`GITHUB_TOKEN` can force-push it.
+
+**github-settings.md text for D15** (the ship.yml ticket in feature 3 makes exactly these
+changes to `docs/ops/github-settings.md`; everything else in that file stays as it is).
+
+Replace section 1 ("Create the `ship` label") with:
+
+~~~markdown
+## 1. Delete the `ship` label
+
+The `ship` label is no longer used (decision D15). Delete it after feature 3
+(`data-providers`) has merged into `main`; feature 3's own merge is the last one that uses
+it. Nothing else replaces it in the settings: `/approved` needs no setup.
+~~~
+
+In section 3, replace the paragraph "The `ship` label is the human gate in place of an
+approval. Only users with write access can apply it." with:
+
+~~~markdown
+Jordan's `/approved` comment is the human gate in place of an approval. `ship.yml` accepts
+it only from the repository owner's account, so a comment from anyone else does nothing.
+The ruleset is unchanged by this: 0 approvals, `ci` required, branches up to date.
+~~~
+
+Replace the whole "Deploy flow" section (its steps and the two bullets after them) with:
+
+~~~markdown
+## Deploy flow
+
+1. After the last ticket merges and the validator's end-to-end run passes on the feature
+   branch, the orchestrator opens a pull request `feature/<name>` into `main`, waits for
+   the `ci` check to finish (`gh pr checks <number> --watch`), and tells Jordan the pull
+   request is ready, with the CI result. The orchestrator never comments `/approved`.
+2. Jordan reviews the pull request and comments `/approved` in its conversation. That
+   comment is his approval and starts the merge. `ship.yml` checks that the comment is his,
+   that the pull request is `feature/*` into `main` from this repository, and that `ci`
+   passed on the pull request's current head commit, then merges that exact commit and
+   replies `Merged <sha> into main.`
+3. If CI is still running or failed, or GitHub refuses the merge, `ship.yml` replies with
+   the reason and does nothing else. An `/approved` that did not merge is not remembered.
+   Once `ci` has passed on the current head, Jordan comments `/approved` again.
+4. If `main` has moved since CI passed, the up-to-date rule blocks the merge. The
+   orchestrator updates the feature branch from `main`; the push starts a new CI run, and
+   the orchestrator tells Jordan when it has passed. Jordan comments `/approved` again,
+   because the head is a new commit.
+5. To withhold approval, do not comment. Editing or deleting a comment does nothing, and
+   only a new comment whose whole text is `/approved` (any letter case, surrounding spaces
+   ignored) counts. Review comments and review summaries do not count.
+
+Feature 1 is the exception: it was merged by hand after Jordan's approval. Feature 3
+(`data-providers`) is merged by the previous `ship.yml` (the `ship` label), because the
+`/approved` workflow only takes effect once it is on `main`.
+
+- No CI rerun is ever needed for approval. Do not use "Run workflow" on CI for this;
+  `ship.yml` reads the `ci` check on the pull request's head commit and nothing else.
+- A merge made by `ship.yml` uses `GITHUB_TOKEN`, so it does not trigger other workflows:
+  there is no `push` event on `main` after it. Scheduled workflows are unaffected because
+  they read `main` when they run, but a future workflow triggered by `push` to `main` will
+  not fire after a `ship.yml` merge.
+~~~
 
 ---
 
@@ -685,10 +805,20 @@ saved fixture.
 ### 4.4 Storage (`nba_bot/storage/base.py`)
 
 ```python
-class StoreConflictError(Exception): ...
+class StoreError(Exception): ...
+# Any database failure that is not a named conflict (decision R15): lock timeout
+# ("database is locked"), a constraint failure from bad input (NOT NULL, CHECK, a UNIQUE
+# index not named below), I/O or corruption, a failed migration in __init__. Chained
+# `from` the sqlite3 exception; the message starts with the Store method name.
+
+class StoreConflictError(StoreError): ...
 # Raised when a write would break a stored invariant: a duplicate projection or result, a
 # result for an unknown projection, or a mark on a post that is missing or not `claimed`.
-# The store raises it before changing anything; sqlite3 exceptions never leave the store.
+# The store raises it before changing anything. Only these named cases raise it; it is
+# detected by an explicit check (a SELECT inside the transaction, or a UNIQUE failure on
+# the named key only), never by catching every sqlite3.IntegrityError (decision R15).
+# sqlite3 exceptions never leave the store: a Store method raises only StoreConflictError,
+# StoreError, or the ValueError cases named in the method behaviour list.
 
 @dataclass(frozen=True)
 class PostRecord:
@@ -754,12 +884,34 @@ exists with `kind = 'pregame'`, `status = 'sent'`, and `projection_id` equal to 
 projection's id. Every list is returned in the stated order; ties break on the last key
 named. Writes from one call are one transaction.
 
+Errors, datetimes and transactions (decisions R15, R16, R18), for every `Store` method:
+
+- **Errors.** A `Store` method raises only `StoreConflictError` (the named conflicts
+  below), `StoreError` (every other `sqlite3.Error`, wrapped `from exc`, message
+  `<method>: <sqlite message>`), or `ValueError` (input checks named here, raised before
+  any SQL runs). `SqliteStore.__init__` raises `StoreError` for a failed connect or
+  migration. Testable: under lock contention `claim_post` raises `StoreError` whose
+  `__cause__` is `sqlite3.OperationalError`; `record_status` with `source=None` raises
+  `StoreError`, not `sqlite3.IntegrityError`; `save_projection` with a `None` stat raises
+  `StoreError`, not `StoreConflictError`. Existing tests that expect a raw `sqlite3`
+  exception from a `Store` method are updated to expect `StoreError`.
+- **Every datetime must be timezone-aware.** Every `datetime` a method writes or compares
+  (`at`, `tipoff_utc`, `fetched_at`, `claimed_at`, `sent_at`, `failed_at`, `evaluated_at`,
+  `start_utc`, `end_utc`, and any field of a record passed in) is checked by
+  `_require_aware`; a naive one raises `ValueError` naming the argument or field, and
+  nothing is written. `_to_text` calls `_require_aware` itself, so no write path can skip
+  it. `date` values are not affected.
+- **Rollback never masks the error.** `_transaction` issues `ROLLBACK` only if
+  `self._conn.in_transaction` is true, so when SQLite has already ended the transaction
+  the original exception is the one raised (as `SqliteStore.__init__` already does).
+
 Schedule:
 
 - `games_tipping_between(start_utc, end_utc)`: games with `start_utc <= tipoff_utc <
   end_utc` (start inclusive, end exclusive), **in every status**, ordered by
   `tipoff_utc`, then `game_id`. `plan_pregame` keeps only `scheduled` ones (decision R1).
-  Both arguments must be timezone-aware; a naive datetime raises `ValueError`.
+  Both arguments must be timezone-aware; a naive datetime raises `ValueError` (now the
+  rule for every method, R16).
 - `team_played_on(team_id, game_date)`: `True` if a game on that `game_date` has the team as
   home or away and its status is anything other than `postponed` (`scheduled`,
   `in_progress`, or `final`). A postponed game was not played, so it does not make the next
@@ -924,7 +1076,15 @@ def plan_eval(store: Store, clock: Clock, config: BotConfig, run_id: str, final_
 class SendSummary: sent: int; failed: int
 
 def send_claimed(store: Store, publisher: Publisher, clock: Clock, run_id: str) -> SendSummary: ...
+# Store errors (decision R15). StoreConflictError from mark_sent or mark_failed means that
+# one row is no longer `claimed`: log an error naming the post_key, count it as failed in
+# the summary, and go on to the next post (nothing is resent; the row is unchanged).
+# StoreError from any Store call means the database itself failed: stop the loop at once
+# (no further post is sent) and re-raise. Posts of this run left `claimed` are abandoned by
+# the next run's plan step and never sent (2.4), so at-most-once holds either way.
 ```
+
+`StoreError` that escapes a job reaches the CLI, which maps it to exit 1 (4.10, R15).
 
 ### 4.7 Messages (`nba_bot/messages.py`)
 
@@ -1035,11 +1195,15 @@ returns 2, like any other usage error; it does not build `Deps` or open the stor
 `--help` and `--version` still print to stdout and return 0. This replaces the scaffold's
 `return 0` for no arguments and is built with the first subcommand in feature 3
 (decision R9).
-Config errors: `main` calls `load_config` before building `Deps` and catches only
+Config errors: `main` calls `load_config` before building `Deps` and, around that call,
+catches only
 `ConfigError`, which it prints as one stderr line (`config error: <message>`) and returns
 2. `load_config` is the only place that turns file, TOML and time-zone failures into
 `ConfigError` (decision R12), so the CLI never catches `OSError`, `TOMLDecodeError` or
 `ZoneInfoNotFoundError` itself. Built with the first subcommand in feature 3.
+Store errors: `main` also catches `StoreError` (which includes `StoreConflictError`) that
+escapes a job, prints `store error: <message>` as one stderr line, and returns 1
+(decision R15). It catches no `sqlite3` exception, because none leaves the store.
 `probe` calls every provider method against the real sources, prints row counts and field
 names, and with `--save-dir` writes the raw responses; it is run by hand or with
 `workflow_dispatch`, never in tests or on a schedule. Logging uses the stdlib `logging`
@@ -1074,14 +1238,17 @@ def load_config(path: Path, env: Mapping[str, str]) -> BotConfig: ...
 
 1. **File, TOML and time-zone failures** (decision R12). Any `OSError` from opening or
    reading `path` (missing file, a directory, no permission), `tomllib.TOMLDecodeError`,
-   and `zoneinfo.ZoneInfoNotFoundError` or `ValueError` from `ZoneInfo(...)` for
-   `league_timezone` or `display_timezone` are re-raised as `ConfigError` chained with
-   `from exc`. The message names the file path and the cause, for example
+   and `zoneinfo.ZoneInfoNotFoundError`, `ValueError`, or any `OSError` (for example
+   `IsADirectoryError` for a tzdata directory name such as `"America"` or `"US"`, decision
+   R17) from `ZoneInfo(...)` for `league_timezone` or `display_timezone` are re-raised as
+   `ConfigError` chained with `from exc`, with the same `unknown time zone in <key>`
+   message. The message names the file path and the cause, for example
    `config/bot.toml: cannot read file: [Errno 2] No such file or directory`,
    `config/bot.toml: invalid TOML: ...`, `config/bot.toml: unknown time zone in
    league_timezone: 'America/Nowhere'`. Testable: for each of the three cases,
    `load_config` raises `ConfigError`, `str(err)` contains the path, and `err.__cause__`
-   is the original exception. Value types are not checked beyond this (a wrong-typed value
+   is the original exception; and `league_timezone = "America"` raises `ConfigError`
+   whose `__cause__` is an `OSError` (R17). Value types are not checked beyond this (a wrong-typed value
    may raise another exception); `config/bot.toml` is changed only through reviewed pull
    requests.
 2. **The webhook URL never appears in a repr** (decision R13). `discord_webhook_url` is
@@ -1194,6 +1361,7 @@ the documented response shape and says so in the pull request.
 | A tracked player is traded or the PRD's team list is wrong. | Projection for the wrong game | Team comes from the daily `players` refresh, never from config |
 | Message limits (2000 characters). | Eval rejected by Discord | Formatter length check and a worst-case test |
 | Factory telemetry (D11) only exports when Jordan starts the session through `telemetry/run_claude.py`. The output holds his email and account ids. | Gaps in usage data if a session is started with plain `claude`; personal data exposed if the output is committed or pasted | Launch command documented in docs/ops/telemetry.md; output path gitignored (checked by test); raw records never pasted into PRs, tickets, or factory docs, and notes give only counts and names |
+| The factory's workers run with Jordan's own `gh` login, so a comment a worker posts is authored by the repository owner and passes `ship.yml` guard 2 (D15). The same was true of the `ship` label under D14. | A worker that comments `/approved` would merge a feature into `main` without Jordan | Factory rule: no worker and not the orchestrator ever posts `/approved` (deploy flow step 1, section 2.6); `ship.yml` still requires `ci` on the exact head and the ruleset still applies. A separate identity for the factory would close it fully; that is open question 7.3 item 1 |
 
 ### 7.2 Decisions (Jordan's answers, 2026-11-28)
 
@@ -1298,7 +1466,20 @@ Decision Dn answers the former open question Qn.
   already finished when he labeled it, the orchestrator reruns the latest `CI` run on the
   pull request's head commit with `gh run rerun` once Jordan says he has labeled it.
   `ship.yml` reads labels at run time, so the rerun's `workflow_run` event merges it.
-  Never `workflow_dispatch`, which fails the `pull_request` guard (section 2.6).
+  Never `workflow_dispatch`, which fails the `pull_request` guard. **Superseded by D15**
+  from the first feature after feature 3; feature 3's own merge still uses D14.
+- **D15. Jordan's `/approved` comment is his approval and the merge** (requested by Jordan
+  2026-11-29; design pending his sign-off; replaces D14). `ship.yml` runs on
+  `issue_comment` `created` (main's copy only), checks the commenter is the repository
+  owner by login, the whole trimmed, lowercased body is `/approved`, the pull request is an
+  open same-repository `feature/*` into `main`, and the newest `ci` check run on its current
+  head sha concluded `success`; then merges with `--match-head-commit` on that sha and
+  replies. Otherwise it replies with the reason. The `workflow_run` trigger is removed:
+  an approval is never stored, so it cannot carry over to a commit Jordan did not see and
+  there is nothing to withdraw (no `/unapproved`). The `ship` label is removed with no
+  fallback; if `ship.yml` is ever broken, Jordan merges by hand in the GitHub UI, which
+  the ruleset allows once `ci` passes. Permissions: `contents: write`,
+  `pull-requests: write`, `checks: read`. Details in section 2.6.
 - **Packages.** requests, pytest-cov, types-requests, and setuptools are approved and added
   to the approved list in docs/standards/python.md (section 5). pyyaml and types-PyYAML
   (dev, tests only, to parse workflow files) were approved later the same day and added the
@@ -1309,10 +1490,17 @@ Decision Dn answers the former open question Qn.
 
 ### 7.3 Open questions for Jordan
 
-None. All questions are answered in section 7.2. The two factory questions that were
-last open are decided there: telemetry by worker (D11, "Which worker produced a record":
-time windows from `started_at` and `ended_at` in `docs/factory/runs.jsonl`) and
-"Require branches to be up to date" on the `main` ruleset (D13: on).
+The questions raised before 2026-11-29 are answered in section 7.2 (including D11
+telemetry by worker and D13, the up-to-date rule). One is open, and it does not block
+feature 3:
+
+1. **A separate GitHub identity for the factory** (raised by D15, risk in 7.1). Workers
+   push, open pull requests and comment with Jordan's `gh` login, so `ship.yml` cannot tell
+   Jordan's `/approved` from a worker's. Today a factory rule covers it. Closing it in
+   GitHub would mean the workers use a different account or a fine-grained token that is
+   not Jordan's (a machine user, or a GitHub App), and Jordan's login is used only by him.
+   That changes how every worker authenticates, so it is Jordan's call; the design works
+   unchanged either way, because guard 2 already names only the owner's login.
 
 ### 7.4 PRD ambiguities and contradictions found (resolutions accepted by Jordan)
 
@@ -1413,6 +1601,42 @@ details are in sections 3 and 4 where noted.
   package as the SQL boundary (`migrations.py` for schema, `sqlite_store.py` for
   queries), matching 3.1 and tickets 05 and 06.
 
+Added 2026-11-29 from the core review rows in docs/factory/warnings.md, before feature 3
+(pending Jordan's sign-off). All four go into **one feature 3 cleanup ticket** ("store and
+config hardening"), which merges before the ticket that builds the CLI subcommands (R15's
+and R17's CLI behaviour depend on it). Remove the four warnings rows named below when that
+ticket is cut.
+
+- **R15. Store errors** (rows core/05 "sqlite3 exceptions" and core/08 `save_projection`
+  catch-all). New `StoreError` in `storage/base.py`; `StoreConflictError` becomes its
+  subclass. Every `sqlite3.Error` that is not a named conflict leaves a `Store` method as
+  `StoreError` chained `from exc`, including bad-input constraint failures, lock timeouts,
+  and failed migrations in `__init__`. Named conflicts are detected only on their own key,
+  so a NOT NULL failure in `save_projection` or `save_result` is a `StoreError`, never a
+  "projection already exists" conflict. Callers: `plan_pregame` still catches only
+  `StoreConflictError` (R4); `send_claimed` logs and skips on `StoreConflictError` from a
+  mark and stops and re-raises on `StoreError` (4.6); the CLI maps `StoreError` to exit 1
+  (4.10). One wrapper type, not one per cause, because no caller acts differently on a lock
+  timeout than on a bad row: both mean "this run's store work failed", and the at-most-once
+  rule is kept by the claim-push-send order, not by the error type.
+- **R16. Naive datetimes rejected everywhere** (row core/05 `_to_text`). `_to_text` calls
+  `_require_aware`, so every datetime written or compared by the store must be
+  timezone-aware, or `ValueError` and nothing written (4.4). A naive value is always a
+  caller bug, and reading it as the runner's local time silently moves tip-offs and
+  freshness times; feature 3's providers are the first code that produces these values
+  from outside data, so the check lands before them.
+- **R17. `OSError` from `ZoneInfo` is a config error** (row core/12 `config.py`). R12's
+  wrap now includes any `OSError` raised by `ZoneInfo(...)` (a tzdata directory name such
+  as `"America"` raises `IsADirectoryError`), with the same "unknown time zone" message
+  (4.11 rule 1). It must merge before the CLI's `ConfigError` to exit 2 catch.
+- **R18. Rollback only inside a transaction** (row core/12 `_transaction`). `_transaction`
+  runs `ROLLBACK` only when `self._conn.in_transaction` is true, so the original error is
+  never replaced by "no transaction is active" (4.4). Same ticket as R15, since both change
+  `_transaction`.
+
+Not part of this revision: the core/08 row on `PRAGMA foreign_keys` stays in
+docs/factory/warnings.md for a later decision.
+
 ---
 
 ## 8. Feature breakdown
@@ -1480,11 +1704,25 @@ and `abandon_stale_claims`).
   `main([])` (decision R9) and the `ConfigError` to exit 2 mapping in `main` (4.10,
   decision R12).
 - Factory hardening carried from the feature 1 warnings, as cleanup tickets (the TPM
-  places them): the launcher changes in decision R10 and the ship.yml guards in R11.
+  places them): the launcher changes in decision R10 and the ship.yml guards in R11 (both
+  already merged in core/11; R11's guards carry into D15's guards 5 and 6).
+- Store and config hardening (R15 to R18), one cleanup ticket placed first or before the
+  first CLI subcommand ticket: `StoreError`, aware datetimes everywhere, `OSError` from
+  `ZoneInfo`, guarded `ROLLBACK`, plus the existing tests that expect raw `sqlite3`
+  exceptions updated. The CLI's `StoreError` to exit 1 catch is built with the first
+  subcommand.
+- `/approved` deploy path (D15), one ticket: rewrite `ship.yml` (section 2.6), apply the
+  github-settings.md text in 2.6, and replace the label-based workflow tests (the ship
+  tests in tests/functional/ and tests/e2e/test_scaffold_feature.py that assert the label,
+  `workflow_run`, or the rerun steps) with tests of the new guards, including running the
+  step script under `bash -e` with stubbed `gh` for each refusal case. It merges into the
+  feature branch like any ticket, but takes effect only when feature 3 reaches `main`;
+  feature 3 itself ships through the D14 label path (2.6, cutover).
 
-Suggested tickets: (1) provider protocols and retry; (2) nba_api schedule, teams, players
-parsing; (3) nba_api game logs and team stats parsing; (4) probe command and workflow;
-(5) status provider; (6) ingest job and CLI command.
+Suggested tickets: (1) store and config hardening (R15 to R18); (2) provider protocols and
+retry; (3) nba_api schedule, teams, players parsing; (4) nba_api game logs and team stats
+parsing; (5) probe command and workflow; (6) status provider; (7) ingest job and CLI
+command; (8) `/approved` ship.yml and deploy doc (D15).
 
 ### Feature 4: `projection` (modular projection method and baseline)
 

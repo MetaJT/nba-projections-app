@@ -77,3 +77,4 @@
 {"ticket": "12-cleanup-config-and-transactions", "feature": "core", "worker": "validator", "model": "sonnet", "round": 1, "result": "passed", "reason": null, "started_at": "2026-11-29T03:15:34Z", "ended_at": "2026-11-29T03:18:18Z"}
 {"ticket": "12-cleanup-config-and-transactions", "feature": "core", "worker": "reviewer", "model": "opus", "round": 1, "result": "passed", "reason": null, "started_at": "2026-11-29T03:18:18Z", "ended_at": "2026-11-29T03:19:37Z"}
 {"ticket": null, "feature": "core", "worker": "validator (end-to-end)", "model": "sonnet", "round": 1, "result": "passed", "reason": null, "started_at": "2026-11-29T03:20:50Z", "ended_at": "2026-11-29T03:23:48Z"}
+{"ticket": null, "feature": "data-providers", "worker": "architect", "model": "opus", "round": 1, "result": "passed", "reason": "D15 /approved comment merge; R15-R18 store/config hardening", "started_at": "2026-11-29T04:04:37Z", "ended_at": "2026-11-29T04:10:30Z"}
