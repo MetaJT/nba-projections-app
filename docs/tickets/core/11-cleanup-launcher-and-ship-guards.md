@@ -1,26 +1,30 @@
-# 11: Cleanup: launcher hardening, ship.yml guards, ruleset doc
+# 11: Cleanup: launcher hardening, ship.yml guards, deploy-flow and ruleset doc, gitignore
 
 **Feature:** core
 **Status:** todo
 
 > **Cleanup ticket** cut from docs/factory/warnings.md (rows from scaffold/03 and
-> scaffold/04), now that the architect has decided them (decisions R10 and R11, section 7.5)
-> and Jordan has turned on "require branches to be up to date" on the `main` ruleset
-> (2026-11-28). It changes factory and deploy files only, no product code. The builder
+> scaffold/04, and the core/01 `.gitignore` and core/02 ship-label rows), now that the
+> architect has decided them (decisions R10 and R11, section 7.5; D14, section 7.2) and
+> Jordan has turned on "require branches to be up to date" on the `main` ruleset
+> (2026-11-28) and asked for `.claude/worktrees/` to be ignored. It changes factory and
+> deploy files only, no product code. The builder
 > updates the existing scaffold tests that pin the old behavior (named below) in the same
 > pull request; the validator then writes the tests that check the criteria.
 
 ## Goal
 
 Keep prompt and response text out of the telemetry output, make the launcher fail cleanly
-on any exec error, add the two missing `ship.yml` guards, and record the ruleset setting
-Jordan turned on.
+on any exec error, add the two missing `ship.yml` guards and renumber the guard comments,
+rewrite the deploy flow so that only Jordan adds the `ship` label (D14), record the ruleset
+setting Jordan turned on, and keep worker worktrees out of git and Ruff.
 
 ## Scope
 
 Design references: D11 launcher contract in section 7.2 (`STRIPPED_ENV`, `build_env`,
 `main` exit codes 127 and 126, decision R10), section 2.6 (the seven numbered `ship.yml`
-guards, decision R11), docs/ops/github-settings.md section 3 (ruleset).
+guards, decision R11; the deploy flow, decision D14), sections 1 and 7.2 (D14),
+docs/ops/github-settings.md section 3 (ruleset).
 
 1. **`telemetry/run_claude.py`**
    - Add `STRIPPED_ENV: Final[tuple[str, ...]] = ("OTEL_LOG_USER_PROMPTS",
@@ -42,21 +46,62 @@ guards, decision R11), docs/ops/github-settings.md section 3 (ruleset).
    - Step (guards 5 to 7, before the merge command): add guard 5, which compares
      `github.event.workflow_run.pull_requests[0].head.sha` (passed in through the step `env`)
      with `HEAD_SHA`; if they differ, it prints one line and exits 0 without merging.
-     Renumber the existing base-is-`main` check to guard 6 and the `ship` label check to
-     guard 7. The empty-`PR_NUMBER` check, the two `gh pr view` calls, and the
+     Renumber the existing comments: `# Guard 4: the pull request targets main.` becomes
+     `# Guard 6:` and `# Guard 5: the pull request carries the ship label.` becomes
+     `# Guard 7:`, so the file has `# Guard 1:` to `# Guard 7:`, each once, in file order,
+     each directly above the check it names. The empty-`PR_NUMBER` check, the two `gh pr view` calls, and the
      `gh pr merge "$PR_NUMBER" --merge --match-head-commit "$HEAD_SHA"` command are
      otherwise unchanged.
 4. **`docs/ops/github-settings.md`**
    - Section 3: the `ci` status-check rule has "Require branches to be up to date before
      merging" turned on (Jordan's decision, 2026-11-28). The rule count stays four.
-   - "Deploy flow": if `main` moved after the feature branch was last updated, the feature
-     pull request must be brought up to date with `main` and CI must pass again before
-     `ship.yml` can merge it.
+   - "Deploy flow" (D14): replace the opening paragraph (which says the orchestrator adds
+     the `ship` label) with the architect's six numbered steps below, verbatim. Keep the
+     sentence "Feature 1 is the exception: it is merged by hand after Jordan's approval."
+     after the steps.
+
+     ```
+     1. After the last ticket merges and the validator's end-to-end run passes on the feature
+        branch, the orchestrator opens a pull request `feature/<name>` into `main`. The
+        orchestrator never adds the `ship` label.
+     2. Jordan reviews the pull request. Adding the `ship` label is his approval. Only Jordan
+        adds it.
+     3. If CI is still running when the label is added, nothing else is needed: `ship.yml` runs
+        when CI completes and merges the pull request if CI passed.
+     4. If CI had already finished when the label was added, `ship.yml` has already run and
+        skipped the merge, and CI does not rerun on label changes. Jordan tells the
+        orchestrator he has labeled the pull request, and the orchestrator reruns the latest CI
+        run for the pull request's head commit:
+            gh run list --workflow CI --branch feature/<name> --event pull_request --limit 1 --json databaseId,headSha
+            gh pr view <number> --json headRefOid    # must equal headSha above
+            gh run rerun <databaseId>
+        When the rerun completes, `ship.yml` runs again, reads the label at run time, and merges.
+        Do not start CI with "Run workflow" (workflow_dispatch): `ship.yml` ignores runs that did
+        not come from a pull request.
+     5. If `main` has moved since CI passed, the up-to-date rule blocks the merge. The
+        orchestrator updates the feature branch from `main` instead of rerunning; the push starts
+        a new CI run, and `ship.yml` runs when it completes.
+     6. To withdraw approval before the merge, remove the `ship` label.
+     ```
+
+     The three `gh` commands may be set as an indented or fenced code block inside step 4;
+     the words are as above.
+   - "Deploy flow" notes, kept consistent with the steps: the label-timing note still says
+     `ci.yml` does not run when a label is added, so `ship.yml` only sees the `ship` label if
+     it is on the pull request when CI completes; its old advice "Add the label when the pull
+     request is opened. If it was added after CI finished, rerun CI on the pull request." is
+     replaced by: if Jordan adds the label after CI finished, the orchestrator reruns the
+     latest CI run as in step 4. The `GITHUB_TOKEN` note (no `push` event on `main` after a
+     `ship.yml` merge) is unchanged.
 5. **Existing tests** that pin the old behavior, updated in the same pull request:
    `tests/unit/test_run_claude.py`, `tests/functional/test_telemetry_criteria.py`,
    `tests/functional/test_ship_workflow_criteria.py`, `tests/e2e/test_scaffold_feature.py`
    (where they assert the old guard numbers or that `build_env` passes every inherited
-   variable through).
+   variable through), and `tests/functional/test_cleanup_ci_and_ops_criteria.py` (its
+   criterion 9 test pins the old "added after CI finished, rerun CI" wording).
+6. **`.gitignore`**: add the line `.claude/worktrees/` (Jordan's request; local `ruff check .`
+   and `ruff format --check .` pick up worker worktrees, and Ruff respects `.gitignore`).
+   Nothing else under `.claude/` is ignored.
 
 ## Out of scope
 
@@ -66,6 +111,9 @@ guards, decision R11), docs/ops/github-settings.md section 3 (ruleset).
   date"; no worker changes repository settings).
 - `ci.yml`, `telemetry/otel-collector.yaml`, and the ticket 02 doc notes (ticket 02).
 - Any other telemetry variable, header, or token; any file under `nba_bot/`.
+- CLAUDE.md and `.claude/agents/` (the orchestrator's D14 duty to rerun CI is recorded in
+  the design and the ops doc; changing CLAUDE.md is Jordan's call).
+- Adding a `checkout` step or any new trigger to `ship.yml`.
 - Telemetry attribution by worker (decided by adding `started_at` and `ended_at` to
   `docs/factory/runs.jsonl` lines in CLAUDE.md; that is the orchestrator's record, not
   code).
@@ -126,13 +174,41 @@ guards, decision R11), docs/ops/github-settings.md section 3 (ruleset).
 12. Given `docs/ops/github-settings.md` section 3, when its rules are listed, then there
     are still exactly four bullet rules, and the `ci` status-check rule states that
     "Require branches to be up to date before merging" is on.
-13. Given `docs/ops/github-settings.md` "Deploy flow", when it is read, then it states
-    that if `main` moved after the feature branch was last updated, the pull request must be
-    updated with `main` and CI must pass again before `ship.yml` can merge it.
-14. Given `ship.yml`, `telemetry/run_claude.py`, and the two docs, when searched for
+13. Given ship.yml read as raw text, when every line matching `^\s*# Guard (\d+):` is
+    listed in file order, then there are exactly seven and their numbers are 1, 2, 3, 4, 5,
+    6, 7; the nearest `# Guard` comment above the line `if [ "$base" != "main" ]; then` is
+    `# Guard 6:`, the nearest above the `gh pr view "$PR_NUMBER" --json labels` check is
+    `# Guard 7:`, and the nearest above the head-sha comparison is `# Guard 5:`; and no
+    line contains both `Guard 5` and `label`.
+14. Given `docs/ops/github-settings.md`, when the "Deploy flow" section (from
+    `## Deploy flow` to the end of the file) is read, with whitespace inside each step
+    collapsed to single spaces for the phrase checks here and in 15 and 16, then it has exactly six lines
+    matching `^\d+\. `, numbered 1 to 6 in order; step 1 contains "never adds the `ship`
+    label"; step 2 contains "Adding the `ship` label is his approval" and "Only Jordan adds
+    it"; and the section does not contain "and adds the `ship` label" or "Add the label when
+    the pull request is opened".
+15. Given the "Deploy flow" step 4 (the text from the line starting `4. ` to the line
+    starting `5. `), when it is read, then it contains, each verbatim,
+    `gh run list --workflow CI --branch feature/<name> --event pull_request --limit 1 --json databaseId,headSha`,
+    `gh pr view <number> --json headRefOid`, and `gh run rerun <databaseId>`, in that order;
+    and it contains `workflow_dispatch` and "reads the label at run time".
+16. Given the "Deploy flow" steps 3, 5 and 6, when they are read, then step 3 contains
+    "If CI is still running when the label is added, nothing else is needed"; step 5
+    contains "the up-to-date rule blocks the merge" and "updates the feature branch from
+    `main` instead of rerunning"; and step 6 contains "remove the `ship` label".
+17. Given the "Deploy flow" section with whitespace collapsed to single spaces, when it is
+    read, then it still contains "does not run when a label is added" and "only sees the
+    `ship` label if it is on the pull request when CI completes"; it contains "the
+    orchestrator reruns the latest CI run as in step 4"; it does not contain "rerun CI on
+    the pull request"; it still contains "does not trigger other workflows" and "no `push`
+    event on `main`"; and it still contains "Feature 1 is the exception" and "by hand".
+18. Given the repository root, when `git check-ignore -q .claude/worktrees/x/pyproject.toml`
+    runs, then it exits 0; when `git check-ignore -q .claude/agents/tpm.md` runs, then it
+    exits 1; and `.gitignore` has a line exactly `.claude/worktrees/`.
+19. Given `ship.yml`, `telemetry/run_claude.py`, and the two docs, when searched for
     `secrets.` references other than `secrets.GITHUB_TOKEN`, a webhook URL, or a token
     value, then there are none.
-15. Given the repository root, when the four CI gates run, then all pass and coverage stays
+20. Given the repository root, when the four CI gates run, then all pass and coverage stays
     at or above 80%.
 
 ## Dependencies
@@ -147,8 +223,10 @@ guards, decision R11), docs/ops/github-settings.md section 3 (ruleset).
 - `docs/ops/telemetry.md`
 - `.github/workflows/ship.yml`
 - `docs/ops/github-settings.md`
+- `.gitignore`
 - `tests/unit/test_run_claude.py`, `tests/functional/test_telemetry_criteria.py`,
-  `tests/functional/test_ship_workflow_criteria.py`, `tests/e2e/test_scaffold_feature.py`
+  `tests/functional/test_ship_workflow_criteria.py`, `tests/e2e/test_scaffold_feature.py`,
+  `tests/functional/test_cleanup_ci_and_ops_criteria.py`
 
 ## Blast radius
 
@@ -157,8 +235,12 @@ guards, decision R11), docs/ops/github-settings.md section 3 (ruleset).
 The new `ship.yml` takes effect only once it is on `main` (`workflow_run` runs from the
 default branch), so the `feature/core` merge itself still runs under the old guards. A
 `build_env` that strips the wrong keys could turn telemetry off for the whole line. Catching
-`OSError` before `FileNotFoundError` would turn the 127 case into 126.
+`OSError` before `FileNotFoundError` would turn the 127 case into 126. A deploy flow that
+still tells the orchestrator to add the label would merge to `main` without Jordan's
+review; wrong rerun steps (for example `workflow_dispatch`) would leave a labeled pull
+request unmerged. A `.gitignore` pattern broader than `.claude/worktrees/` would hide the
+worker definitions in `.claude/agents/` from git.
 
 ## Effort
 
-Small (about 40 lines of non-test code plus doc edits).
+Small (about 45 lines of code and workflow changes plus about 40 lines of doc edits).

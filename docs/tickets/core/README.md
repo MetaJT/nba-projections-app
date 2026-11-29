@@ -32,7 +32,7 @@ protocol holds all 29 methods of design section 4.4 after ticket 10.
 | 8 | [08-store-statuses-projections-results](08-store-statuses-projections-results.md) | `Projection` in `domain.py` (R7); migration 4 (`player_status_snapshots`, `projections`, `projection_results`); `StoreConflictError`, `StoredProjection`, `ProjectionResult`; `record_status`, write-once `save_projection` (R4), `get_projection`, write-once `save_result` | 07 | todo |
 | 9 | [09-store-posts](09-store-posts.md) | Migration 5 (`posts` with `failed_at`); `PostRecord`; `get_post`, `claim_post` (fresh `CLAIMED` only, insert-or-nothing), `claimed_posts`, `abandon_stale_claims`, `mark_sent`/`mark_failed` (only from `claimed`), `sent_pregame_posts_on` (pregame only) (R6) | 08 | todo |
 | 10 | [10-store-published-results-queries](10-store-published-results-queries.md) | `projections_missing_results` and `season_results`, filtered in the store to published projections (R5); `Store` complete | 09 | todo |
-| 11 | [11-cleanup-launcher-and-ship-guards](11-cleanup-launcher-and-ship-guards.md) | Launcher strips `OTEL_LOG_USER_PROMPTS`/`OTEL_LOG_ASSISTANT_RESPONSES` and returns 126 on other `OSError` (R10); `ship.yml` same-repository and head-sha guards (R11); ruleset doc records "require branches to be up to date" (Jordan, 2026-11-28) | 02 | todo |
+| 11 | [11-cleanup-launcher-and-ship-guards](11-cleanup-launcher-and-ship-guards.md) | Launcher strips `OTEL_LOG_USER_PROMPTS`/`OTEL_LOG_ASSISTANT_RESPONSES` and returns 126 on other `OSError` (R10); `ship.yml` same-repository and head-sha guards (R11); ship.yml guard comments renumbered 1 to 7; ruleset doc records "require branches to be up to date" (Jordan, 2026-11-28); deploy flow rewritten so only Jordan adds the `ship` label and the orchestrator reruns CI (D14); `.claude/worktrees/` gitignored | 02 | todo |
 
 ## Changes after the architect's revision R1 to R11 (2026-11-28)
 
@@ -58,6 +58,27 @@ sections 3 and 4. What changed in the tickets:
   the old ones). If Jordan prefers to keep them in feature 3, ticket 11 moves there
   unchanged.
 
+## Changes after design D14 (2026-11-28)
+
+Ticket 11 was amended after Jordan signed off on tickets 04 and 07 to 11, and needs his
+sign-off again:
+
+- Scope item 4 now replaces the "Deploy flow" opening paragraph of
+  docs/ops/github-settings.md with the architect's six D14 steps (only Jordan adds the
+  `ship` label; the orchestrator reruns the latest CI run with `gh run rerun` if he
+  labeled after CI finished) and rewrites the label-timing note to match. The old
+  criterion 13 (pull request must be updated from `main`) is now covered by step 5
+  (criterion 16).
+- New criterion 13 pins the `ship.yml` guard comments as exactly `# Guard 1:` to
+  `# Guard 7:`, with the label check as guard 7 (it is commented "Guard 5" today).
+- New scope item 6 and criterion 18 add `.claude/worktrees/` to `.gitignore` (Jordan's
+  request).
+- `tests/functional/test_cleanup_ci_and_ops_criteria.py` joins the tests the builder
+  updates, because it pins the old rerun wording.
+- Criteria are now 1 to 20 (old 14 and 15 are 19 and 20). The ticket stays small.
+- Two warnings rows are removed from docs/factory/warnings.md because ticket 11 now
+  covers them: core/01 `.gitignore` and core/02 ship-label conflict (resolved by D14).
+
 ## Carried to later features
 
 - Feature 3: `main([])` (no subcommand, and `state` with no action) prints help to stderr
@@ -71,7 +92,8 @@ sections 3 and 4. What changed in the tickets:
 
 | When | What |
 | --- | --- |
-| Before the builder starts ticket 07 | Sign off on tickets 07 to 11 and the amendments to 03 and 04 |
+| Before the builder starts ticket 07 | Sign off on tickets 07 to 11 and the amendments to 03 and 04 (done) |
+| Before the builder starts ticket 11 | Sign off on the D14 amendment to ticket 11 |
 | During ticket 02 review | Run `otelcol-contrib validate --config telemetry/otel-collector.yaml` from the repository root (criterion 11), or have the orchestrator run it for you |
 | After ticket 02 merges | Restart the local collector so file rotation takes effect |
-| Before feature 2 merges to `main` | Nothing new for Jordan; note for the orchestrator: open the `feature/core` pull request with the `ship` label already on it, or rerun CI after labeling (ticket 02's deploy-flow note). With "require branches to be up to date" on, the `feature/core` pull request must be up to date with `main` before `ship.yml` can merge it |
+| Before feature 2 merges to `main` | Review the `feature/core` pull request and add the `ship` label as your approval (D14); the orchestrator never adds it. If CI had already finished, tell the orchestrator, who reruns the latest CI run with `gh run rerun`. With "require branches to be up to date" on, the `feature/core` pull request must be up to date with `main` before `ship.yml` can merge it |

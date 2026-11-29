@@ -5,7 +5,8 @@ recorded as decisions in section 7.2. Revised the same day to answer the TPM's
 questions on feature 2 (Store behaviour) and the architect rows in
 docs/factory/warnings.md; those changes are listed in section 7.5 and need Jordan's
 sign-off before the TPM cuts tickets 07 to 09. The two factory questions that were open
-are decided (D11 worker attribution and D13, section 7.2); none are open (7.3).
+are decided (D11 worker attribution and D13, section 7.2); none are open (7.3). D14
+(Jordan adds the `ship` label as his approval) was added the same day.
 **Source:** docs/PRD.md (v1)
 
 ---
@@ -54,7 +55,8 @@ the scheduled workflows run from `main`.
   webhook cannot read or act on the server.
 - **Automatic feature-to-main merge** (open item in docs/factory/design.md): a `ship.yml`
   workflow that merges a labeled `feature/*` pull request into `main` after the CI
-  workflow passes on it (section 2.6).
+  workflow passes on it (section 2.6). Jordan adds the `ship` label as his approval
+  (decision D14).
 
 Jordan's decisions on the questions this design raised (injury source, posting window,
 at-most-once, repository visibility, and others) are listed in section 7.2.
@@ -282,9 +284,35 @@ named `ci`, Python 3.12, pip cache, `pip install -e ".[dev]"`, then:
   commit CI tested is merged.
 - `permissions: contents: write, pull-requests: write`.
 
-Deploy flow per feature: after the last ticket merges and the validator's end-to-end run
-passes on the feature branch, the orchestrator opens a pull request `feature/<name>` into
-`main` and adds the `ship` label. CI runs on it; `ship.yml` merges it on success.
+Deploy flow per feature (decision D14):
+
+1. After the last ticket merges and the validator's end-to-end run passes on the feature
+   branch, the orchestrator opens a pull request `feature/<name>` into `main`. It never
+   adds the `ship` label. CI runs on the pull request.
+2. Jordan reviews the pull request. Adding the `ship` label is his approval; only Jordan
+   adds it.
+3. If CI is still running when he adds the label, nothing else is needed: `ship.yml` runs
+   when CI completes and merges on success.
+4. If CI had already finished when he added the label, `ship.yml` already ran and exited
+   without merging (no label at that time), and `ci.yml` does not run on label events. Jordan
+   tells the orchestrator he has labeled the pull request, and the orchestrator reruns the
+   latest `CI` run for the pull request's head commit:
+   `gh run list --workflow CI --branch feature/<name> --event pull_request --limit 1 --json databaseId,headSha`,
+   checks that `headSha` equals the pull request's head (`gh pr view <number> --json headRefOid`),
+   then `gh run rerun <databaseId>`. When the rerun completes, GitHub sends a new
+   `workflow_run` `completed` event and `ship.yml` runs again.
+5. If `main` moved after CI passed (D13), the orchestrator updates the feature branch from
+   `main` instead of rerunning; the push starts a fresh CI run on the new head, and
+   `ship.yml` runs when it completes. No rerun is needed in that case.
+
+Why the rerun works: a rerun keeps the original run's event (`pull_request`), head branch,
+head repository, and head sha, so guards 1 to 6 evaluate the same as for a first run. The
+label (guard 7) is not taken from the event payload; `ship.yml` reads it at run time with
+`gh pr view <number> --json labels`, so the rerun sees the label Jordan added. The
+orchestrator must not use `workflow_dispatch` to rerun CI: that run's event is
+`workflow_dispatch`, which fails guard 2, so `ship.yml` would never merge it. If Jordan
+removes the label before the rerun completes, `ship.yml` does not merge, which is the
+intended way to withdraw approval.
 
 The first feature (the scaffold) is merged into `main` by hand after Jordan's approval,
 because `ship.yml` only runs once it exists on `main`.
@@ -689,11 +717,11 @@ class Store(Protocol):
     def upsert_games(self, games: Sequence[ScheduledGame], at: datetime) -> None: ...
     def get_game(self, game_id: str) -> ScheduledGame | None: ...
     def games_tipping_between(self, start_utc: datetime, end_utc: datetime) -> list[ScheduledGame]: ...
-    def games_on(self, game_date: date) -> list[ScheduledGame]: ...
+    def games_on(self, game_date: date) -> list[ScheduledGame]: ...  # ORDER BY tipoff_utc, game_id
     def team_played_on(self, team_id: int, game_date: date) -> bool: ...
     # game logs and team stats
     def upsert_player_game_logs(self, logs: Sequence[PlayerGameLog]) -> None: ...
-    def player_logs_before(self, player_id: int, season: str, before: date) -> list[PlayerGameLog]: ...  # newest first
+    def player_logs_before(self, player_id: int, season: str, before: date) -> list[PlayerGameLog]: ...  # newest first: ORDER BY game_date DESC, game_id DESC
     def get_game_log(self, game_id: str, player_id: int) -> PlayerGameLog | None: ...
     def save_team_stats(self, stats: Sequence[TeamSeasonStats], as_of: date, at: datetime) -> None: ...
     def team_stats_as_of(self, season: str, on_or_before: date) -> dict[int, TeamSeasonStats]: ...  # latest snapshot per team
@@ -1234,6 +1262,13 @@ Decision Dn answers the former open question Qn.
   receives a merge result CI has tested. Consequence: if `main` moves first, a feature pull
   request must be updated from `main` and CI rerun on the new head before `ship.yml` can
   merge it (section 2.6).
+- **D14. The `ship` label is Jordan's approval** (decided 2026-11-28). The orchestrator
+  opens the feature pull request into `main` but never adds the `ship` label; Jordan adds
+  it after he reviews the pull request. `ci.yml` does not run on label events, so if CI had
+  already finished when he labeled it, the orchestrator reruns the latest `CI` run on the
+  pull request's head commit with `gh run rerun` once Jordan says he has labeled it.
+  `ship.yml` reads labels at run time, so the rerun's `workflow_run` event merges it.
+  Never `workflow_dispatch`, which fails the `pull_request` guard (section 2.6).
 - **Packages.** requests, pytest-cov, types-requests, and setuptools are approved and added
   to the approved list in docs/standards/python.md (section 5). pyyaml and types-PyYAML
   (dev, tests only, to parse workflow files) were approved later the same day and added the
