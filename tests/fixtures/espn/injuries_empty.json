@@ -1,0 +1,459 @@
+{
+  "status": "success",
+  "injuries": [
+    {
+      "displayName": "Atlanta Hawks",
+      "injuries": [
+        {
+          "status": "Out",
+          "date": "2026-11-29T02:13Z",
+          "athlete": {
+            "displayName": "Jock Landale"
+          },
+          "details": {
+            "type": "Toe",
+            "location": "Leg",
+            "detail": "Sprain",
+            "side": "Right",
+            "returnDate": "2026-12-01"
+          }
+        },
+        {
+          "status": "Out",
+          "date": "2026-11-17T21:16Z",
+          "athlete": {
+            "displayName": "Asa Newell"
+          },
+          "details": {
+            "type": "Toe",
+            "location": "Leg",
+            "side": "Left",
+            "returnDate": "2027-03-17"
+          }
+        },
+        {
+          "status": "Out",
+          "date": "2026-11-17T21:08Z",
+          "athlete": {
+            "displayName": "CJ McCollum"
+          },
+          "details": {
+            "type": "Calf",
+            "location": "Leg",
+            "detail": "Strain",
+            "side": "Left",
+            "returnDate": "2026-12-19"
+          }
+        },
+        {
+          "status": "Out",
+          "date": "2026-11-13T00:06Z",
+          "athlete": {
+            "displayName": "Mouhamed Gueye"
+          },
+          "details": {
+            "type": "Foot",
+            "location": "Leg",
+            "detail": "Fracture",
+            "side": "Left",
+            "returnDate": "2026-12-12"
+          }
+        },
+        {
+          "status": "Out",
+          "date": "2026-09-21T19:50Z",
+          "athlete": {
+            "displayName": "Henri Veesaar"
+          },
+          "details": {
+            "type": "Knee",
+            "location": "Leg",
+            "side": "Right",
+            "returnDate": "2027-07-01"
+          }
+        }
+      ]
+    },
+    {
+      "displayName": "Boston Celtics",
+      "injuries": [
+        {
+          "status": "Out",
+          "date": "2026-11-28T23:13Z",
+          "athlete": {
+            "displayName": "Mitchell Robinson"
+          },
+          "details": {
+            "type": "Illness",
+            "location": "Other",
+            "returnDate": "2026-11-29"
+          }
+        }
+      ]
+    },
+    {
+      "displayName": "Charlotte Hornets",
+      "injuries": [
+        {
+          "status": "Day-To-Day",
+          "date": "2026-11-29T03:02Z",
+          "athlete": {
+            "displayName": "Moussa Diabate"
+          },
+          "details": {
+            "type": "Illness",
+            "location": "Other",
+            "returnDate": "2026-11-30"
+          }
+        },
+        {
+          "status": "Day-To-Day",
+          "date": "2026-11-28T15:46Z",
+          "athlete": {
+            "displayName": "Michael Ajayi"
+          },
+          "details": {
+            "type": "Lower Leg",
+            "location": "Leg",
+            "side": "Left",
+            "returnDate": "2026-11-28"
+          }
+        },
+        {
+          "status": "Out",
+          "date": "2026-11-24T22:32Z",
+          "athlete": {
+            "displayName": "Dennis Schroder"
+          },
+          "details": {
+            "type": "Hamstring",
+            "location": "Leg",
+            "detail": "Strain",
+            "side": "Left",
+            "returnDate": "2026-12-12"
+          }
+        },
+        {
+          "status": "Out",
+          "date": "2026-11-08T22:31Z",
+          "athlete": {
+            "displayName": "Kon Knueppel"
+          },
+          "details": {
+            "type": "Hamstring",
+            "location": "Leg",
+            "detail": "Strain",
+            "side": "Left",
+            "returnDate": "2026-12-12"
+          }
+        }
+      ]
+    },
+    {
+      "displayName": "Dallas Mavericks",
+      "injuries": [
+        {
+          "status": "Day-To-Day",
+          "date": "2026-11-28T05:35Z",
+          "athlete": {
+            "displayName": "Caleb Martin"
+          },
+          "details": {
+            "type": "Ankle",
+            "location": "Leg",
+            "detail": "Sprain",
+            "side": "Left",
+            "returnDate": "2026-11-30"
+          }
+        },
+        {
+          "status": "Out",
+          "date": "2026-11-28T00:30Z",
+          "athlete": {
+            "displayName": "Kyrie Irving"
+          },
+          "details": {
+            "type": "Knee",
+            "location": "Leg",
+            "detail": "Not Specified",
+            "side": "Left",
+            "returnDate": "2026-11-30"
+          }
+        },
+        {
+          "status": "Out",
+          "date": "2026-11-27T00:01Z",
+          "athlete": {
+            "displayName": "Tobi Lawal"
+          },
+          "details": {
+            "type": "Groin",
+            "location": "Groin",
+            "detail": "Strain",
+            "side": "Right",
+            "returnDate": "2026-11-30"
+          }
+        },
+        {
+          "status": "Out",
+          "date": "2026-11-26T23:59Z",
+          "athlete": {
+            "displayName": "Sergio de Larrea"
+          },
+          "details": {
+            "type": "Knee",
+            "location": "Leg",
+            "detail": "Strain",
+            "side": "Right",
+            "returnDate": "2026-12-14"
+          }
+        },
+        {
+          "status": "Out",
+          "date": "2026-11-26T23:56Z",
+          "athlete": {
+            "displayName": "Dereck Lively II"
+          },
+          "details": {
+            "type": "Foot",
+            "location": "Leg",
+            "detail": "Surgery",
+            "side": "Right",
+            "returnDate": "2026-11-30"
+          }
+        },
+        {
+          "status": "Out",
+          "date": "2026-11-26T23:53Z",
+          "athlete": {
+            "displayName": "Tarik Biberovic"
+          },
+          "details": {
+            "type": "Heel",
+            "location": "Leg",
+            "detail": "Inflammation",
+            "side": "Right",
+            "returnDate": "2026-12-04"
+          }
+        }
+      ]
+    },
+    {
+      "displayName": "Milwaukee Bucks",
+      "injuries": [
+        {
+          "status": "Day-To-Day",
+          "date": "2026-11-29T04:46Z",
+          "athlete": {
+            "displayName": "Kyle Kuzma"
+          },
+          "details": {
+            "type": "Foot",
+            "location": "Leg",
+            "detail": "Soreness",
+            "side": "Left",
+            "returnDate": "2026-11-30"
+          }
+        },
+        {
+          "status": "Day-To-Day",
+          "date": "2026-11-29T04:46Z",
+          "athlete": {
+            "displayName": "Jaime Jaquez Jr."
+          },
+          "details": {
+            "type": "Ankle",
+            "location": "Leg",
+            "side": "Right",
+            "returnDate": "2026-11-30"
+          }
+        },
+        {
+          "status": "Day-To-Day",
+          "date": "2026-11-29T04:46Z",
+          "athlete": {
+            "displayName": "Kasparas Jakucionis"
+          },
+          "details": {
+            "type": "Ankle",
+            "location": "Leg",
+            "side": "Left",
+            "returnDate": "2026-11-30"
+          }
+        },
+        {
+          "status": "Day-To-Day",
+          "date": "2026-11-29T04:46Z",
+          "athlete": {
+            "displayName": "Tyler Herro"
+          },
+          "details": {
+            "type": "Foot",
+            "location": "Leg",
+            "detail": "Soreness",
+            "side": "Right",
+            "returnDate": "2026-11-30"
+          }
+        },
+        {
+          "status": "Day-To-Day",
+          "date": "2026-11-29T03:41Z",
+          "athlete": {
+            "displayName": "Myles Turner"
+          },
+          "details": {
+            "type": "Leg",
+            "location": "Leg",
+            "returnDate": "2026-11-30"
+          }
+        }
+      ]
+    },
+    {
+      "displayName": "Oklahoma City Thunder",
+      "injuries": [
+        {
+          "status": "Out",
+          "date": "2026-11-28T22:15Z",
+          "athlete": {
+            "displayName": "Jaylin Williams"
+          },
+          "details": {
+            "type": "Back",
+            "location": "Torso",
+            "detail": "Spasms",
+            "returnDate": "2026-11-30"
+          }
+        },
+        {
+          "status": "Out",
+          "date": "2026-11-27T23:49Z",
+          "athlete": {
+            "displayName": "Nikola Topic"
+          },
+          "details": {
+            "type": "Hip",
+            "location": "Torso",
+            "detail": "Strain",
+            "side": "Left",
+            "returnDate": "2026-12-13"
+          }
+        },
+        {
+          "status": "Out",
+          "date": "2026-11-27T23:10Z",
+          "athlete": {
+            "displayName": "Aday Mara"
+          },
+          "details": {
+            "type": "Lower Leg",
+            "location": "Leg",
+            "detail": "Bruise",
+            "side": "Right",
+            "returnDate": "2026-11-30"
+          }
+        },
+        {
+          "status": "Out",
+          "date": "2026-11-23T18:43Z",
+          "athlete": {
+            "displayName": "Jalen Williams"
+          },
+          "details": {
+            "type": "Leg",
+            "location": "Leg",
+            "detail": "Fracture",
+            "side": "Left",
+            "returnDate": "2027-03-02"
+          }
+        },
+        {
+          "status": "Out",
+          "date": "2026-11-18T00:01Z",
+          "athlete": {
+            "displayName": "Thomas Sorber"
+          },
+          "details": {
+            "type": "Knee",
+            "location": "Leg",
+            "returnDate": "2027-01-31"
+          }
+        },
+        {
+          "status": "Out",
+          "date": "2026-10-31T01:16Z",
+          "athlete": {
+            "displayName": "Cason Wallace"
+          },
+          "details": {
+            "type": "Shoulder",
+            "location": "Arm",
+            "detail": "Surgery",
+            "side": "Left",
+            "returnDate": "2027-03-02"
+          }
+        },
+        {
+          "status": "Out",
+          "date": "2026-10-31T01:02Z",
+          "athlete": {
+            "displayName": "Chet Holmgren"
+          },
+          "details": {
+            "type": "Knee",
+            "location": "Leg",
+            "side": "Right",
+            "returnDate": "2027-01-02"
+          }
+        }
+      ]
+    },
+    {
+      "displayName": "San Antonio Spurs",
+      "injuries": [
+        {
+          "status": "Day-To-Day",
+          "date": "2026-11-28T23:17Z",
+          "athlete": {
+            "displayName": "Keldon Johnson"
+          },
+          "details": {
+            "type": "Knee",
+            "location": "Leg",
+            "detail": "Soreness",
+            "side": "Left",
+            "returnDate": "2026-11-29"
+          }
+        },
+        {
+          "status": "Out",
+          "date": "2026-11-16T19:26Z",
+          "athlete": {
+            "displayName": "Tobias Harris"
+          },
+          "details": {
+            "type": "Calf",
+            "location": "Leg",
+            "detail": "Strain",
+            "side": "Left",
+            "returnDate": "2026-12-03"
+          }
+        },
+        {
+          "status": "Out",
+          "date": "2026-10-05T21:43Z",
+          "athlete": {
+            "displayName": "Jayden Quaintance"
+          },
+          "details": {
+            "type": "Knee",
+            "location": "Leg",
+            "detail": "Surgery",
+            "side": "Right",
+            "returnDate": "2026-12-03"
+          }
+        }
+      ]
+    }
+  ]
+}
