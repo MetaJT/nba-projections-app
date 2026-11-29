@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-import yaml
+from conftest import load_workflow, workflow_triggers
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
@@ -25,9 +25,7 @@ def raw() -> str:
 
 @pytest.fixture
 def workflow(raw: str) -> dict[Any, Any]:
-    parsed = yaml.safe_load(raw)
-    assert isinstance(parsed, dict)
-    return parsed
+    return load_workflow(WORKFLOW)
 
 
 @pytest.fixture
@@ -39,10 +37,7 @@ def steps(workflow: dict[Any, Any]) -> list[dict[str, Any]]:
 
 
 def _triggers(workflow: dict[Any, Any]) -> dict[str, Any]:
-    # YAML 1.1: the bare key `on` parses as True.
-    triggers = workflow[True] if True in workflow else workflow["on"]
-    assert isinstance(triggers, dict)
-    return triggers
+    return workflow_triggers(workflow)
 
 
 def test_criterion_1_name_and_triggers(workflow: dict[Any, Any]) -> None:

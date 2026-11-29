@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-import yaml
+from conftest import load_workflow, workflow_triggers
 
 import nba_bot.cli as cli_mod
 from nba_bot import __version__
@@ -525,20 +525,13 @@ def test_logging_is_configured_at_info_to_stdout(
 
 
 def _wf(name: str) -> dict[Any, Any]:
-    body = yaml.safe_load((ROOT / ".github" / "workflows" / name).read_text(encoding="utf-8"))
-    assert isinstance(body, dict)
-    return body
+    return load_workflow(ROOT / ".github" / "workflows" / name)
 
 
 def test_c14_probe_workflow_shape() -> None:
     """Criterion 14 (note `on` parses as True under YAML 1.1)."""
     wf = _wf("probe.yml")
-    trigger = wf[True] if True in wf else wf["on"]
-    if isinstance(trigger, str):
-        trigger = {trigger: None}
-    elif isinstance(trigger, list):
-        trigger = dict.fromkeys(trigger)
-    assert list(trigger) == ["workflow_dispatch"]
+    assert list(workflow_triggers(wf)) == ["workflow_dispatch"]
     assert wf["permissions"] == {"contents": "read"}
     assert len(wf["jobs"]) == 1
     job = next(iter(wf["jobs"].values()))

@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-import yaml
+from conftest import load_workflow, workflow_triggers
 
 from nba_bot import __version__
 from nba_bot.cli import main
@@ -268,10 +268,11 @@ def test_webhook_not_printed(
 
 
 def test_probe_workflow() -> None:
-    text = (ROOT / ".github" / "workflows" / "probe.yml").read_text(encoding="utf-8")
-    doc = yaml.safe_load(text)
-    ci = yaml.safe_load((ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8"))
-    assert list(doc[True]) == ["workflow_dispatch"]  # YAML parses `on` as True
+    probe_path = ROOT / ".github" / "workflows" / "probe.yml"
+    text = probe_path.read_text(encoding="utf-8")
+    doc = load_workflow(probe_path)
+    ci = load_workflow(ROOT / ".github" / "workflows" / "ci.yml")
+    assert list(workflow_triggers(doc)) == ["workflow_dispatch"]
     assert doc["permissions"] == {"contents": "read"}
     assert len(doc["jobs"]) == 1
     job = next(iter(doc["jobs"].values()))

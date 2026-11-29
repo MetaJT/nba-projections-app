@@ -6,9 +6,8 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
-from typing import Any
 
-import yaml
+from conftest import load_workflow, workflow_triggers
 
 ROOT = Path(__file__).resolve().parents[2]
 CI_PATH = ROOT / ".github/workflows/ci.yml"
@@ -17,17 +16,8 @@ README = (ROOT / "README.md").read_text()
 COLLECTOR_PATH = ROOT / "telemetry/otel-collector.yaml"
 
 
-def _load(path: Path) -> dict[Any, Any]:
-    parsed = yaml.safe_load(path.read_text())
-    assert isinstance(parsed, dict)
-    return parsed
-
-
-def _triggers(workflow: dict[Any, Any]) -> dict[str, Any]:
-    # YAML 1.1: the bare key `on` parses as True.
-    triggers = workflow[True] if True in workflow else workflow["on"]
-    assert isinstance(triggers, dict)
-    return triggers
+_load = load_workflow
+_triggers = workflow_triggers
 
 
 def _readme_commands() -> list[str]:
@@ -49,18 +39,23 @@ def test_ci_job_is_named_ci_and_runs_on_pull_requests() -> None:
     assert "pull_request" in _triggers(ci)
 
 
-def test_ship_listens_to_the_workflow_named_in_ci() -> None:
-    ci_name = _load(CI_PATH)["name"]
-    assert _triggers(_load(SHIP_PATH))["workflow_run"]["workflows"] == [ci_name]
+def test_ship_trigger_is_the_owner_comment_and_checks_the_ci_job() -> None:
+    ship = _load(SHIP_PATH)
+    assert _triggers(ship) == {"issue_comment": {"types": ["created"]}}
+    ci_jobs = _load(CI_PATH)["jobs"]
+    assert "ci" in ci_jobs  # guard 7 reads the check run named after this job
+    script = next(s["run"] for s in next(iter(ship["jobs"].values()))["steps"] if "run" in s)
+    assert "check_name=ci&filter=latest" in script
 
 
 def test_ship_guards_and_exact_commit_merge_present() -> None:
-    ship = SHIP_PATH.read_text()
-    assert "conclusion == 'success'" in ship
-    assert "event == 'pull_request'" in ship
-    assert "startsWith(github.event.workflow_run.head_branch, 'feature/')" in ship
-    assert "--match-head-commit" in ship
-    assert "ship" in ship
+    job = next(iter(_load(SHIP_PATH)["jobs"].values()))
+    parts = [p.strip() for p in job["if"].split("&&")]
+    assert parts[1] == "github.event.comment.user.login == github.repository_owner"
+    scripts = [s["run"] for s in job["steps"] if "run" in s]
+    assert len(scripts) == 1
+    assert scripts[0].count("gh pr merge") == 1
+    assert "--match-head-commit" in scripts[0]
 
 
 def test_launcher_endpoint_matches_collector_listener(
