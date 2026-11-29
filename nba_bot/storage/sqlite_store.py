@@ -175,7 +175,8 @@ def _post_from_row(row: tuple[object, ...]) -> PostRecord:
 
 class SqliteStore:
     def __init__(self, path: Path | str) -> None:
-        self._conn = sqlite3.connect(str(path), isolation_level=None)
+        # A write waits up to 5 seconds for a lock before failing.
+        self._conn = sqlite3.connect(str(path), isolation_level=None, timeout=5.0)
         try:
             apply_migrations(self._conn)
         except BaseException:
@@ -189,10 +190,10 @@ class SqliteStore:
         self._conn.execute("BEGIN")
         try:
             yield
+            self._conn.execute("COMMIT")
         except BaseException:
             self._conn.execute("ROLLBACK")
             raise
-        self._conn.execute("COMMIT")
 
     def close(self) -> None:
         self._conn.close()
