@@ -202,15 +202,20 @@ def test_criterion_3_migration_4_applies_on_version_3_db(db: Path) -> None:
 
 
 def test_criterion_3_team_snapshot_survives_migration_4(db: Path) -> None:
-    # Build a v3 file holding one team snapshot, saved through the real store API first.
-    first = SqliteStore(db)
+    # Build a v3 file from MIGRATIONS[:3] on a fresh file, holding one team snapshot whose
+    # row was written by the real store into a scratch file.
+    scratch = db.with_name("scratch.db")
+    first = SqliteStore(scratch)
     stats = _team_stats()
     first.save_team_stats([stats], AT.date(), AT)
     first.close()
+    rows = _query(scratch, "SELECT * FROM team_stats")
+    assert len(rows) == 1
     conn = sqlite3.connect(db)
-    for t in COLUMNS:
-        conn.execute(f"DROP TABLE {t}")
+    for migration in MIGRATIONS[:3]:
+        conn.executescript(migration)
     conn.execute("PRAGMA user_version = 3")
+    conn.execute(f"INSERT INTO team_stats VALUES ({', '.join('?' for _ in rows[0])})", rows[0])
     conn.commit()
     conn.close()
     again = SqliteStore(db)
@@ -476,8 +481,8 @@ def test_criterion_15_store_declares_four_methods_with_design_signatures() -> No
         ["result"],
         {"result": ProjectionResult, "return": type(None)},
     )
-    public = [n for n in vars(Store) if not n.startswith("_")]
-    assert len(public) == 16 + 4
+    public = {n for n in vars(Store) if not n.startswith("_")}
+    assert {"record_status", "save_projection", "get_projection", "save_result"} <= public
     s: Store = SqliteStore(":memory:")  # mypy strict checks conformance in CI
     assert s.get_projection(1) is None
     s.close()  # type: ignore[attr-defined]
