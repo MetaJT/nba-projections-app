@@ -25,3 +25,4 @@ One entry per ticket, added by the orchestrator when the ticket closes.
 | data-providers/02-provider-protocols-and-retry | data-providers | yes | 0 (orchestrator-requested extra test removed after review; no criterion send-back) | no | None (Jordan pre-approved ticket merges) |
 | data-providers/03-nba-api-schedule-teams-players | data-providers | yes | 0 | no | None (Jordan pre-approved ticket merges) |
 | data-providers/04-nba-api-game-logs-team-stats | data-providers | yes | 0 | no | None (Jordan pre-approved ticket merges) |
+| data-providers/05-espn-status-provider | data-providers | no | 1 (reviewer found undisclosed team relabelling in fixtures; builder re-trimmed; validator removed strict xfail and fixed a vacuous test) | no | None (Jordan pre-approved ticket merges) |

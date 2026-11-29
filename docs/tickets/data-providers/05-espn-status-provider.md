@@ -1,7 +1,7 @@
 # 05: `EspnStatusProvider`: injury status from the ESPN public injuries JSON
 
 **Feature:** data-providers
-**Status:** todo
+**Status:** merged (PR #24, after 2 rounds)
 
 > Q4 is answered by design R22 (section 4.3, "`EspnStatusProvider` details"). **Stop
 > condition (R22 rules 3 and 9):** the builder captures the fixture first. If the captured
