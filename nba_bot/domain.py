@@ -1,5 +1,6 @@
 """Shared domain types used across the bot."""
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date, datetime
 from enum import StrEnum
@@ -113,3 +114,14 @@ class StatLine:
     pts: float
     reb: float
     ast: float
+
+
+@dataclass(frozen=True)
+class Projection:
+    player_id: int
+    game_id: str
+    model_name: str
+    model_version: str
+    stats: StatLine
+    expected_minutes: float
+    details: Mapping[str, float]

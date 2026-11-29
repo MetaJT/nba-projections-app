@@ -83,6 +83,44 @@ MIGRATIONS: list[str] = [
         PRIMARY KEY (season, team_id, as_of_date)
     );
     """,
+    # 4: status snapshots, projections, results
+    """
+    CREATE TABLE player_status_snapshots (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        player_id INTEGER NOT NULL,
+        game_id TEXT NOT NULL,
+        level TEXT NOT NULL,
+        detail TEXT NULL,
+        source TEXT NOT NULL,
+        fetched_at TEXT NOT NULL
+    );
+    CREATE TABLE projections (
+        projection_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        game_id TEXT NOT NULL,
+        player_id INTEGER NOT NULL,
+        model_name TEXT NOT NULL,
+        model_version TEXT NOT NULL,
+        pts REAL NOT NULL,
+        reb REAL NOT NULL,
+        ast REAL NOT NULL,
+        expected_minutes REAL NOT NULL,
+        details_json TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        UNIQUE (game_id, player_id, model_name)
+    );
+    CREATE TABLE projection_results (
+        projection_id INTEGER PRIMARY KEY REFERENCES projections (projection_id),
+        did_play INTEGER NOT NULL,
+        actual_minutes REAL NULL,
+        actual_pts INTEGER NULL,
+        actual_reb INTEGER NULL,
+        actual_ast INTEGER NULL,
+        err_pts REAL NULL,
+        err_reb REAL NULL,
+        err_ast REAL NULL,
+        evaluated_at TEXT NOT NULL
+    );
+    """,
 ]
 
 

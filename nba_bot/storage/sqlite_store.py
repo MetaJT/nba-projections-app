@@ -1,5 +1,6 @@
 """SQLite implementation of the Store protocol."""
 
+import json
 import sqlite3
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
@@ -10,10 +11,14 @@ from nba_bot.domain import (
     GameStatus,
     PlayerGameLog,
     PlayerInfo,
+    PlayerStatus,
+    Projection,
     ScheduledGame,
+    StatLine,
     Team,
     TeamSeasonStats,
 )
+from nba_bot.storage.base import ProjectionResult, StoreConflictError, StoredProjection
 from nba_bot.storage.migrations import apply_migrations
 
 
@@ -62,6 +67,30 @@ def _log_from_row(row: tuple[object, ...]) -> PlayerGameLog:
     values["is_home"] = bool(values["is_home"])
     values["minutes"] = float(str(values["minutes"]))
     return PlayerGameLog(**values)  # type: ignore[arg-type]
+
+
+_PROJECTION_FIELDS = (
+    "projection_id game_id player_id model_name model_version pts reb ast "
+    "expected_minutes details_json created_at"
+).split()
+_PROJECTION_COLUMNS = ", ".join(_PROJECTION_FIELDS)
+
+
+def _projection_from_row(row: tuple[object, ...]) -> StoredProjection:
+    v: dict[str, object] = dict(zip(_PROJECTION_FIELDS, row, strict=True))
+    return StoredProjection(
+        projection_id=int(str(v["projection_id"])),
+        projection=Projection(
+            player_id=int(str(v["player_id"])),
+            game_id=str(v["game_id"]),
+            model_name=str(v["model_name"]),
+            model_version=str(v["model_version"]),
+            stats=StatLine(float(str(v["pts"])), float(str(v["reb"])), float(str(v["ast"]))),
+            expected_minutes=float(str(v["expected_minutes"])),
+            details=json.loads(str(v["details_json"])),
+        ),
+        created_at=_from_text(str(v["created_at"])),
+    )
 
 
 class SqliteStore:
@@ -259,3 +288,89 @@ class SqliteStore:
             (game_id, player_id),
         ).fetchone()
         return None if row is None else _log_from_row(row)
+
+    def record_status(self, game_id: str, status: PlayerStatus) -> None:
+        with self._transaction():
+            self._conn.execute(
+                "INSERT INTO player_status_snapshots "
+                "(player_id, game_id, level, detail, source, fetched_at) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (
+                    status.player_id,
+                    game_id,
+                    status.level.value,
+                    status.detail,
+                    status.source,
+                    _to_text(status.fetched_at),
+                ),
+            )
+
+    def save_projection(self, projection: Projection, at: datetime) -> int:
+        _require_aware(at, "at")
+        try:
+            with self._transaction():
+                cur = self._conn.execute(
+                    "INSERT INTO projections (game_id, player_id, model_name, model_version, "
+                    "pts, reb, ast, expected_minutes, details_json, created_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        projection.game_id,
+                        projection.player_id,
+                        projection.model_name,
+                        projection.model_version,
+                        projection.stats.pts,
+                        projection.stats.reb,
+                        projection.stats.ast,
+                        projection.expected_minutes,
+                        json.dumps(projection.details, sort_keys=True),
+                        _to_text(at),
+                    ),
+                )
+                projection_id = cur.lastrowid
+        except sqlite3.IntegrityError as exc:
+            raise StoreConflictError(
+                f"projection already exists for game {projection.game_id}, "
+                f"player {projection.player_id}, model {projection.model_name}"
+            ) from exc
+        assert projection_id is not None
+        return projection_id
+
+    def get_projection(self, projection_id: int) -> StoredProjection | None:
+        row = self._conn.execute(
+            f"SELECT {_PROJECTION_COLUMNS} FROM projections WHERE projection_id = ?",
+            (projection_id,),
+        ).fetchone()
+        return None if row is None else _projection_from_row(row)
+
+    def save_result(self, result: ProjectionResult) -> None:
+        _require_aware(result.evaluated_at, "evaluated_at")
+        actual, error = result.actual, result.error
+        try:
+            with self._transaction():
+                exists = self._conn.execute(
+                    "SELECT 1 FROM projections WHERE projection_id = ?",
+                    (result.projection_id,),
+                ).fetchone()
+                if exists is None:
+                    raise StoreConflictError(f"no projection {result.projection_id}")
+                self._conn.execute(
+                    "INSERT INTO projection_results (projection_id, did_play, actual_minutes, "
+                    "actual_pts, actual_reb, actual_ast, err_pts, err_reb, err_ast, "
+                    "evaluated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        result.projection_id,
+                        1 if result.did_play else 0,
+                        result.actual_minutes,
+                        None if actual is None else actual.pts,
+                        None if actual is None else actual.reb,
+                        None if actual is None else actual.ast,
+                        None if error is None else error.pts,
+                        None if error is None else error.reb,
+                        None if error is None else error.ast,
+                        _to_text(result.evaluated_at),
+                    ),
+                )
+        except sqlite3.IntegrityError as exc:
+            raise StoreConflictError(
+                f"result already exists for projection {result.projection_id}"
+            ) from exc
