@@ -75,6 +75,23 @@
       ]
     },
     {
+      "displayName": "Boston Celtics",
+      "injuries": [
+        {
+          "status": "Out",
+          "date": "2026-11-28T23:13Z",
+          "athlete": {
+            "displayName": "Mitchell Robinson"
+          },
+          "details": {
+            "type": "Illness",
+            "location": "Other",
+            "returnDate": "2026-11-29"
+          }
+        }
+      ]
+    },
+    {
       "displayName": "Charlotte Hornets",
       "injuries": [
         {
@@ -217,23 +234,6 @@
             "detail": "Inflammation",
             "side": "Right",
             "returnDate": "2026-12-04"
-          }
-        }
-      ]
-    },
-    {
-      "displayName": "Boston Celtics",
-      "injuries": [
-        {
-          "status": "Out",
-          "date": "2026-11-28T23:13Z",
-          "athlete": {
-            "displayName": "Mitchell Robinson"
-          },
-          "details": {
-            "type": "Illness",
-            "location": "Other",
-            "returnDate": "2026-11-29"
           }
         }
       ]

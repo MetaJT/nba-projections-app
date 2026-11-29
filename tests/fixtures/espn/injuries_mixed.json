@@ -75,6 +75,37 @@
       ]
     },
     {
+      "displayName": "Boston Celtics",
+      "injuries": [
+        {
+          "status": "Day-To-Day",
+          "date": "2026-11-29T02:13Z",
+          "athlete": {
+            "displayName": "Jayson Tatum"
+          },
+          "details": {
+            "type": "Ankle",
+            "location": "Leg",
+            "detail": "Sprain",
+            "side": "Left",
+            "returnDate": "2026-12-01"
+          }
+        },
+        {
+          "status": "Out",
+          "date": "2026-11-28T23:13Z",
+          "athlete": {
+            "displayName": "Mitchell Robinson"
+          },
+          "details": {
+            "type": "Illness",
+            "location": "Other",
+            "returnDate": "2026-11-29"
+          }
+        }
+      ]
+    },
+    {
       "displayName": "Charlotte Hornets",
       "injuries": [
         {
@@ -231,37 +262,6 @@
             "detail": "Inflammation",
             "side": "Right",
             "returnDate": "2026-12-04"
-          }
-        }
-      ]
-    },
-    {
-      "displayName": "Boston Celtics",
-      "injuries": [
-        {
-          "status": "Day-To-Day",
-          "date": "2026-11-29T02:13Z",
-          "athlete": {
-            "displayName": "Jayson Tatum"
-          },
-          "details": {
-            "type": "Ankle",
-            "location": "Leg",
-            "detail": "Sprain",
-            "side": "Left",
-            "returnDate": "2026-12-01"
-          }
-        },
-        {
-          "status": "Out",
-          "date": "2026-11-28T23:13Z",
-          "athlete": {
-            "displayName": "Mitchell Robinson"
-          },
-          "details": {
-            "type": "Illness",
-            "location": "Other",
-            "returnDate": "2026-11-29"
           }
         }
       ]
