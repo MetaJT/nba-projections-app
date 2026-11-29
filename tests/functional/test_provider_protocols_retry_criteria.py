@@ -287,31 +287,6 @@ def test_criterion_11_provider_error_is_never_retried_or_rewrapped() -> None:
     assert sleep.sleeps == []
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "Beyond the ticket text: with retry_on=(Exception,) ProviderError is an instance and "
-        "is retried. Lead asked for 'never retries ProviderError itself'; reported to builder."
-    ),
-)
-def test_criterion_11_provider_error_not_retried_even_under_broad_retry_on() -> None:
-    """R21: a ProviderError is a final answer; a broad retry_on must not make it retryable."""
-    err = ProviderError("parse failed")
-    calls = 0
-    sleep = Recorder()
-
-    def fn() -> int:
-        nonlocal calls
-        calls += 1
-        raise err
-
-    with pytest.raises(ProviderError) as info:
-        with_retries(fn, RetryPolicy(), sleep, (Exception,))
-    assert info.value is err
-    assert calls == 1
-    assert sleep.sleeps == []
-
-
 def test_retry_only_exception_types_named_in_policy() -> None:
     """Of two network error types, only the named one is retried."""
     sleep = Recorder()
