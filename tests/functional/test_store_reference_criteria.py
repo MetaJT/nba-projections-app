@@ -336,21 +336,34 @@ def test_criterion_14_gates_pass() -> None:
         assert result.returncode == 0, f"{cmd}\n{result.stdout}\n{result.stderr}"
 
 
-def test_pyproject_packages_list_every_package_dir() -> None:
-    """setuptools packages is an explicit list, so every nba_bot package dir must be in it.
+def test_pyproject_packages_find_covers_every_package_dir() -> None:
+    """Guarantee: every package dir under nba_bot/ ends up in an installed wheel.
 
-    Manually verified in fresh venvs: without "nba_bot.storage" a non-editable install fails
-    with ModuleNotFoundError: No module named 'nba_bot.storage'.
+    Static and network-free: setuptools is the build backend, not a dev dependency. The
+    tool.setuptools.packages.find include patterns must match every dotted package that has
+    an __init__.py on disk (setuptools find uses fnmatch on dotted names), there must be no
+    exclude, and no hand-kept packages list. A real non-editable install was checked by hand
+    in a fresh venv (see the pull request comment).
     """
+    import fnmatch
     import tomllib
 
     config = tomllib.loads((ROOT / "pyproject.toml").read_text())
-    listed = set(config["tool"]["setuptools"]["packages"])
+    setuptools_cfg = config["tool"]["setuptools"]
+    assert "packages" not in setuptools_cfg or isinstance(setuptools_cfg["packages"], dict)
+    find = setuptools_cfg["packages"]["find"]
+    assert not find.get("exclude")
+    include = find["include"]
     on_disk = {
         ".".join(p.parent.relative_to(ROOT).parts) for p in (ROOT / "nba_bot").rglob("__init__.py")
     }
-    assert on_disk <= listed, on_disk - listed
-    assert "nba_bot.storage" in listed
+    assert {"nba_bot", "nba_bot.storage", "nba_bot.providers"} <= on_disk
+    missed = {pkg for pkg in on_disk if not any(fnmatch.fnmatchcase(pkg, pat) for pat in include)}
+    assert not missed, missed
+    # every directory under nba_bot/ that holds python files must be a real package
+    for d in (ROOT / "nba_bot").rglob("*"):
+        if d.is_dir() and d.name != "__pycache__" and any(d.glob("*.py")):
+            assert (d / "__init__.py").exists(), f"{d} has modules but no __init__.py"
 
 
 # ---- design 4.4: one Store call is one transaction ----
