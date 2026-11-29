@@ -6,7 +6,14 @@ from contextlib import contextmanager
 from datetime import UTC, date, datetime
 from pathlib import Path
 
-from nba_bot.domain import GameStatus, PlayerGameLog, PlayerInfo, ScheduledGame, Team
+from nba_bot.domain import (
+    GameStatus,
+    PlayerGameLog,
+    PlayerInfo,
+    ScheduledGame,
+    Team,
+    TeamSeasonStats,
+)
 from nba_bot.storage.migrations import apply_migrations
 
 
@@ -36,6 +43,17 @@ def _game_from_row(row: tuple[object, ...]) -> ScheduledGame:
         away_team_id=int(str(row[5])),
         status=GameStatus(str(row[6])),
     )
+
+
+_STATS_FIELDS = (
+    "season team_id as_of_date games_played pace def_rating "
+    "opp_pts_per100 opp_reb_per100 opp_ast_per100 saved_at"
+).split()
+
+
+def _require_aware(value: datetime, name: str) -> None:
+    if value.tzinfo is None or value.utcoffset() is None:
+        raise ValueError(f"{name} must be timezone-aware")
 
 
 def _log_from_row(row: tuple[object, ...]) -> PlayerGameLog:
@@ -153,6 +171,60 @@ class SqliteStore:
             (game_date.isoformat(),),
         ).fetchall()
         return [_game_from_row(r) for r in rows]
+
+    def games_tipping_between(self, start_utc: datetime, end_utc: datetime) -> list[ScheduledGame]:
+        _require_aware(start_utc, "start_utc")
+        _require_aware(end_utc, "end_utc")
+        rows = self._conn.execute(
+            f"SELECT {_GAME_COLUMNS} FROM games WHERE tipoff_utc >= ? AND tipoff_utc < ? "
+            "ORDER BY tipoff_utc, game_id",
+            (_to_text(start_utc), _to_text(end_utc)),
+        ).fetchall()
+        return [_game_from_row(r) for r in rows]
+
+    def team_played_on(self, team_id: int, game_date: date) -> bool:
+        row = self._conn.execute(
+            "SELECT 1 FROM games WHERE game_date = ? AND status != ? "
+            "AND (home_team_id = ? OR away_team_id = ?) LIMIT 1",
+            (game_date.isoformat(), GameStatus.POSTPONED.value, team_id, team_id),
+        ).fetchone()
+        return row is not None
+
+    def save_team_stats(self, stats: Sequence[TeamSeasonStats], as_of: date, at: datetime) -> None:
+        stamp = _to_text(at)
+        placeholders = ", ".join("?" for _ in _STATS_FIELDS)
+        rows = [
+            (
+                s.season,
+                s.team_id,
+                as_of.isoformat(),
+                s.games_played,
+                s.pace,
+                s.def_rating,
+                s.opp_pts_per100,
+                s.opp_reb_per100,
+                s.opp_ast_per100,
+                stamp,
+            )
+            for s in stats
+        ]
+        with self._transaction():
+            self._conn.executemany(
+                f"INSERT INTO team_stats ({', '.join(_STATS_FIELDS)}) VALUES ({placeholders}) "
+                "ON CONFLICT(season, team_id, as_of_date) DO NOTHING",
+                rows,
+            )
+
+    def team_stats_as_of(self, season: str, on_or_before: date) -> dict[int, TeamSeasonStats]:
+        rows = self._conn.execute(
+            "SELECT t.team_id, t.season, t.games_played, t.pace, t.def_rating, "
+            "t.opp_pts_per100, t.opp_reb_per100, t.opp_ast_per100 FROM team_stats t "
+            "JOIN (SELECT team_id, MAX(as_of_date) AS d FROM team_stats "
+            "WHERE season = ? AND as_of_date <= ? GROUP BY team_id) m "
+            "ON t.team_id = m.team_id AND t.as_of_date = m.d WHERE t.season = ?",
+            (season, on_or_before.isoformat(), season),
+        ).fetchall()
+        return {r[0]: TeamSeasonStats(*r) for r in rows}
 
     def upsert_player_game_logs(self, logs: Sequence[PlayerGameLog]) -> None:
         placeholders = ", ".join("?" for _ in _LOG_FIELDS)
