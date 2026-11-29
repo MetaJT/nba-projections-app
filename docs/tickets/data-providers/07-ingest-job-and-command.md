@@ -1,7 +1,7 @@
 # 07: `run_ingest`, the `ingest` command, `Deps` and `build_deps`, store and provider errors to exit 1
 
 **Feature:** data-providers
-**Status:** todo
+**Status:** merged (PR #26)
 
 > Q5 is answered by design R23 (section 4.6 "`run_ingest` rules" and section 4.10
 > "Provider errors"). Criteria 4, 6 to 11, 13 and 15 implement it.
