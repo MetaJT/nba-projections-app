@@ -2,11 +2,11 @@
 
 import tomllib
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
-from zoneinfo import ZoneInfo
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 DEFAULT_DB_PATH = "state/nba_bot.sqlite3"
 DEFAULT_STATE_BRANCH = "bot-data"
@@ -47,7 +47,7 @@ class BotConfig:
     baseline: BaselineConfig
     db_path: Path
     state_branch: str
-    discord_webhook_url: str | None
+    discord_webhook_url: str | None = field(repr=False)
 
 
 def _env_value(env: Mapping[str, str], key: str) -> str | None:
@@ -74,10 +74,23 @@ def _parse_player(raw: Mapping[str, Any]) -> TrackedPlayer:
     )
 
 
+def _zone(raw: Mapping[str, Any], key: str, path: Path) -> ZoneInfo:
+    name = _get(raw, key, "")
+    try:
+        return ZoneInfo(name)
+    except (ZoneInfoNotFoundError, ValueError) as exc:
+        raise ConfigError(f"{path}: unknown time zone in {key}: {name!r}") from exc
+
+
 def load_config(path: Path, env: Mapping[str, str]) -> BotConfig:
     """Load the config file at `path`; read environment settings only from `env`."""
-    with path.open("rb") as f:
-        raw = tomllib.load(f)
+    try:
+        with path.open("rb") as f:
+            raw = tomllib.load(f)
+    except OSError as exc:
+        raise ConfigError(f"{path}: cannot read file: {exc}") from exc
+    except tomllib.TOMLDecodeError as exc:
+        raise ConfigError(f"{path}: invalid TOML: {exc}") from exc
 
     posting = _get(raw, "posting", "")
     window_min = timedelta(minutes=_get(posting, "window_min_minutes", "posting."))
@@ -105,12 +118,17 @@ def load_config(path: Path, env: Mapping[str, str]) -> BotConfig:
         pace_shrink=_get(base, "pace_shrink", "baseline."),
     )
 
-    players = tuple(_parse_player(p) for p in raw.get("players", []))
+    raw_players = _get(raw, "players", "")
+    if not raw_players:
+        raise ConfigError("config has no tracked players")
+    players = tuple(_parse_player(p) for p in raw_players)
+    league_tz = _zone(raw, "league_timezone", path)
+    display_tz = _zone(raw, "display_timezone", path)
 
     return BotConfig(
         players=players,
-        league_tz=ZoneInfo(_get(raw, "league_timezone", "")),
-        display_tz=ZoneInfo(_get(raw, "display_timezone", "")),
+        league_tz=league_tz,
+        display_tz=display_tz,
         season_type=_get(raw, "season_type", ""),
         window_min=window_min,
         window_max=window_max,

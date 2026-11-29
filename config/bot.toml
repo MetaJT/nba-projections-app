@@ -1,8 +1,8 @@
 league_timezone = "America/New_York"   # NBA dates and season boundaries
-display_timezone = "America/New_York"  # tip-off times in messages, Eastern
-season_type = "Regular Season"         # regular season only
+display_timezone = "America/New_York"  # tip-off times in messages, Eastern (decision D6)
+season_type = "Regular Season"         # regular season only (decision D9)
 
-[posting]                              # 45 to 75 minutes with the 30-minute cron
+[posting]                              # 45 to 75 minutes with the 30-minute cron (decision D4)
 window_min_minutes = 45
 window_max_minutes = 75
 

@@ -1,8 +1,9 @@
 import dataclasses
 import os
+import tomllib
 from datetime import timedelta
 from pathlib import Path
-from zoneinfo import ZoneInfo
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import pytest
 
@@ -194,3 +195,129 @@ def test_values_are_stripped() -> None:
 @pytest.mark.parametrize("word", ["webhook", "discord.com/api", "token", "secret"])
 def test_toml_has_no_credential_words(word: str) -> None:
     assert word not in BOT_TOML.read_text(encoding="utf-8").lower()
+
+
+# --- core/12: ConfigError wrapping, hidden webhook, players ---
+
+
+def _copy_with(tmp_path: Path, old: str, new: str) -> Path:
+    text = BOT_TOML.read_text(encoding="utf-8")
+    assert old in text
+    return _write(tmp_path, text.replace(old, new, 1))
+
+
+def test_missing_file_is_config_error(tmp_path: Path) -> None:
+    path = tmp_path / "nope.toml"
+    with pytest.raises(ConfigError) as ei:
+        load_config(path, {})
+    assert str(path) in str(ei.value)
+    assert isinstance(ei.value.__cause__, FileNotFoundError)
+
+
+def test_directory_is_config_error(tmp_path: Path) -> None:
+    with pytest.raises(ConfigError) as ei:
+        load_config(tmp_path, {})
+    assert str(tmp_path) in str(ei.value)
+    assert isinstance(ei.value.__cause__, OSError)
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores file permissions")
+def test_unreadable_file_is_config_error(tmp_path: Path) -> None:
+    path = _write(tmp_path, BOT_TOML.read_text(encoding="utf-8"))
+    path.chmod(0)
+    try:
+        with pytest.raises(ConfigError) as ei:
+            load_config(path, {})
+    finally:
+        path.chmod(0o600)
+    assert str(path) in str(ei.value)
+    assert isinstance(ei.value.__cause__, PermissionError)
+
+
+def test_invalid_toml_is_config_error(tmp_path: Path) -> None:
+    path = _write(tmp_path, "league_timezone = ")
+    with pytest.raises(ConfigError) as ei:
+        load_config(path, {})
+    assert str(path) in str(ei.value)
+    assert isinstance(ei.value.__cause__, tomllib.TOMLDecodeError)
+
+
+@pytest.mark.parametrize("key", ["league_timezone", "display_timezone"])
+def test_unknown_zone_is_config_error(tmp_path: Path, key: str) -> None:
+    path = _copy_with(tmp_path, f'{key} = "America/New_York"', f'{key} = "America/Nowhere"')
+    with pytest.raises(ConfigError) as ei:
+        load_config(path, {})
+    msg = str(ei.value)
+    assert str(path) in msg and key in msg and "America/Nowhere" in msg
+    assert isinstance(ei.value.__cause__, ZoneInfoNotFoundError)
+
+
+@pytest.mark.parametrize(
+    ("key", "value"), [("league_timezone", ""), ("display_timezone", "../etc")]
+)
+def test_invalid_zone_value_is_config_error(tmp_path: Path, key: str, value: str) -> None:
+    path = _copy_with(tmp_path, f'{key} = "America/New_York"', f'{key} = "{value}"')
+    with pytest.raises(ConfigError) as ei:
+        load_config(path, {})
+    assert str(path) in str(ei.value) and key in str(ei.value)
+    assert isinstance(ei.value.__cause__, ValueError)
+
+
+def test_webhook_hidden_from_repr() -> None:
+    url = "https://example.invalid/hooks/SENTINEL-xyz"
+    cfg = load_config(BOT_TOML, {"DISCORD_WEBHOOK_URL": url})
+    assert cfg.discord_webhook_url == url
+    for text in (repr(cfg), str(cfg)):
+        assert "SENTINEL-xyz" not in text
+        assert "discord_webhook_url" not in text
+    for f in dataclasses.fields(BotConfig):
+        assert f.repr is (f.name != "discord_webhook_url")
+
+
+def test_config_errors_do_not_leak_env(tmp_path: Path) -> None:
+    env = {
+        "DISCORD_WEBHOOK_URL": "SENT-hook",
+        "BOT_DB_PATH": "SENT-db",
+        "BOT_CONFIG_PATH": "SENT-cfg",
+        "BOT_STATE_BRANCH": "SENT-branch",
+    }
+    text = BOT_TOML.read_text(encoding="utf-8")
+    paths = [
+        tmp_path / "nope.toml",
+        _write(tmp_path, "league_timezone = "),
+        _copy_with(tmp_path, '"America/New_York"', '"America/Nowhere"'),
+        _copy_with(tmp_path, "[model]", "[nomodel]"),
+        _copy_with(tmp_path, "last5 = 0.5", "last5 = 0.4"),
+        _copy_with(tmp_path, "window_min_minutes = 45", "window_min_minutes = 90"),
+    ]
+    for path in paths:
+        with pytest.raises(ConfigError) as ei:
+            load_config(path, env)
+        assert "SENT-" not in str(ei.value)
+    assert text  # sanity
+
+
+def test_missing_players_key(tmp_path: Path) -> None:
+    text = BOT_TOML.read_text(encoding="utf-8")
+    path = _write(tmp_path, text.split("[[players]]", 1)[0])
+    with pytest.raises(ConfigError) as ei:
+        load_config(path, {})
+    assert str(ei.value) == "missing config key: players"
+
+
+def test_empty_players_list(tmp_path: Path) -> None:
+    text = BOT_TOML.read_text(encoding="utf-8").split("[[players]]", 1)[0]
+    path = _write(tmp_path, "players = []\n" + text)
+    with pytest.raises(ConfigError) as ei:
+        load_config(path, {})
+    assert str(ei.value) == "config has no tracked players"
+
+
+def test_bot_toml_decision_references() -> None:
+    lines = BOT_TOML.read_text(encoding="utf-8").splitlines()
+    for prefix, ref in [
+        ("display_timezone", "(decision D6)"),
+        ("season_type", "(decision D9)"),
+        ("[posting]", "(decision D4)"),
+    ]:
+        assert any(ln.startswith(prefix) and ref in ln for ln in lines)
