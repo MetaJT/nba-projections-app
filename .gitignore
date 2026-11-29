@@ -14,3 +14,4 @@ htmlcov/
 coverage.xml
 state/
 telemetry/output/
+.claude/worktrees/

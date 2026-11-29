@@ -86,8 +86,11 @@ def test_c3_no_secret_like_keys_or_values(load_launcher: Callable[[], ModuleType
         assert not pattern.search(v), f"{k}={v}"
 
 
-def test_c3_no_prompt_logging_in_source() -> None:
-    assert "OTEL_LOG_USER_PROMPTS" not in LAUNCHER_PATH.read_text()
+def test_c3_no_prompt_logging_in_source(load_launcher: Callable[[], ModuleType]) -> None:
+    mod_text = LAUNCHER_PATH.read_text()
+    # The names appear only in STRIPPED_ENV, never in the settings the launcher turns on.
+    assert mod_text.count("OTEL_LOG_USER_PROMPTS") == 1
+    assert "OTEL_LOG_USER_PROMPTS" not in _env(load_launcher)
 
 
 def test_c3_launcher_imports_only_stdlib() -> None:

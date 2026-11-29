@@ -65,3 +65,48 @@ def test_main_defaults_to_sys_argv(rc: ModuleType, monkeypatch: pytest.MonkeyPat
     monkeypatch.setattr(sys, "argv", ["run_claude.py", "--version"])
     rc.main()
     assert calls == [["claude", "--version"]]
+
+
+def test_stripped_env_names(rc: ModuleType) -> None:
+    assert rc.STRIPPED_ENV == ("OTEL_LOG_USER_PROMPTS", "OTEL_LOG_ASSISTANT_RESPONSES")
+
+
+def test_build_env_strips_prompt_logging_vars(rc: ModuleType) -> None:
+    base = {
+        "PATH": "/usr/bin",
+        "OTEL_LOG_USER_PROMPTS": "1",
+        "OTEL_LOG_ASSISTANT_RESPONSES": "",
+        "OTEL_METRICS_EXPORTER": "none",
+    }
+    original = dict(base)
+    result = rc.build_env(base)
+    assert result == {"PATH": "/usr/bin", **rc.TELEMETRY_ENV}
+    assert base == original
+
+
+@pytest.mark.parametrize(
+    ("exc", "code", "names"),
+    [
+        (PermissionError(13, "Permission denied"), 126, ("PermissionError", "Permission denied")),
+        (OSError(8, "Exec format error"), 126, ("OSError", "Exec format error")),
+        (FileNotFoundError(), 127, ()),
+    ],
+)
+def test_main_exec_errors(
+    rc: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    exc: OSError,
+    code: int,
+    names: tuple[str, ...],
+) -> None:
+    def boom(*_: object) -> None:
+        raise exc
+
+    monkeypatch.setattr(os, "execvpe", boom)
+    assert rc.main([]) == code
+    err = capsys.readouterr().err
+    assert len(err.splitlines()) == 1
+    assert "Traceback" not in err
+    for name in names:
+        assert name in err
