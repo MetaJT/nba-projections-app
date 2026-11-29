@@ -100,10 +100,6 @@ def test_criterion_2_player_game_log_has_24_fields() -> None:
     assert fields[-1].name == "plus_minus"
 
 
-def test_criterion_2_projection_not_added_yet() -> None:
-    assert not hasattr(domain, "Projection")
-
-
 # Criterion 3
 @pytest.mark.parametrize("name", EXPECTED_FIELDS)
 def test_criterion_3_frozen_and_hashable_equal(name: str) -> None:

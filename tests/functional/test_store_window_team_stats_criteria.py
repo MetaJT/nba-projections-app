@@ -114,27 +114,21 @@ def test_criterion_1_team_stats_table_shape() -> None:
 def test_criterion_2_migration_3_applies_on_top_of_version_2_db(db: Path) -> None:
     assert len(MIGRATIONS) >= 3
     conn = sqlite3.connect(db)
-    conn.executescript(MIGRATIONS[0])
-    conn.executescript(MIGRATIONS[1])
+    for migration in MIGRATIONS[:2]:
+        conn.executescript(migration)
     conn.execute("PRAGMA user_version = 2")
     conn.commit()
     conn.close()
     store = SqliteStore(db)
     store.upsert_games([_game()], AT)
     store.close()
-
-    # Reopen: now at version 2 with data; migration 3 must apply and keep the game.
-    conn = sqlite3.connect(db)
-    conn.execute("DROP TABLE IF EXISTS team_stats")
-    conn.execute("PRAGMA user_version = 2")
-    conn.commit()
-    conn.close()
-    store = SqliteStore(db)
-    assert store.get_game("0022600301") == _game()
-    store.close()
     assert _query(db, "PRAGMA user_version") == [(len(MIGRATIONS),)]
     names = {r[0] for r in _query(db, "SELECT name FROM sqlite_master WHERE type='table'")}
     assert "team_stats" in names
+    # Reopen: nothing re-runs, data kept.
+    store = SqliteStore(db)
+    assert store.get_game("0022600301") == _game()
+    store.close()
 
 
 def test_criterion_2_migration_3_with_game_present_before_open(db: Path) -> None:
