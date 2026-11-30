@@ -12,6 +12,7 @@ from typing import Any
 
 import pytest
 import yaml
+from conftest import load_workflow, markdown_section, workflow_triggers
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
@@ -24,9 +25,7 @@ PYTEST_CMD = "pytest --cov=nba_bot --cov-branch --cov-fail-under=80"
 
 @pytest.fixture
 def workflow() -> dict[Any, Any]:
-    parsed = yaml.safe_load(WORKFLOW.read_text())
-    assert isinstance(parsed, dict)
-    return parsed
+    return load_workflow(WORKFLOW)
 
 
 @pytest.fixture
@@ -36,9 +35,7 @@ def steps(workflow: dict[Any, Any]) -> list[dict[str, Any]]:
 
 
 def _deploy_flow(text: str) -> str:
-    match = re.search(r"^#+\s*Deploy flow\s*$(.*?)(?=^#+\s|\Z)", text, re.M | re.S)
-    assert match, "no 'Deploy flow' section"
-    return " ".join(match.group(1).split())
+    return " ".join(markdown_section(text, "Deploy flow").split())
 
 
 def test_criterion_1_gate_step_names_and_run_order(steps: list[dict[str, Any]]) -> None:
@@ -71,7 +68,7 @@ def test_criterion_3_action_versions_current(steps: list[dict[str, Any]]) -> Non
 def test_criterion_5_name_job_and_triggers_unchanged(workflow: dict[Any, Any]) -> None:
     assert workflow["name"] == "CI"
     assert list(workflow["jobs"]) == ["ci"]
-    triggers = workflow[True]
+    triggers = workflow_triggers(workflow)
     assert "workflow_dispatch" in triggers
     assert "pull_request" in triggers
     assert not triggers["pull_request"]  # None or {}: no branch/path filters
@@ -103,15 +100,17 @@ def test_criterion_8_telemetry_doc_states_rotation() -> None:
     text = " ".join(TELEMETRY_DOC.read_text().split())
     assert "10 MB" in text
     assert re.search(r"keeps 3 older files", text)
-    assert "telemetry/output/" in text
+    assert re.search(r"The rotated files land in `telemetry/output/` next to the main file", text)
     assert re.search(r"rotated files.*never be committed", text)
 
 
-def test_criterion_9_deploy_flow_label_and_rerun() -> None:
+def test_criterion_9_deploy_flow_comment_approval_no_rerun() -> None:
     section = _deploy_flow(SETTINGS_DOC.read_text())
-    assert "does not run when a label is added" in section
-    assert re.search(r"`ship` label .*on the pull request when CI completes", section)
-    assert "the orchestrator reruns the latest CI run as in step 4" in section
+    assert "comments `/approved` in its conversation" in section
+    assert "No CI rerun is ever needed for approval" in section
+    assert "reads the `ci` check on the pull request's head commit and nothing else" in section
+    assert "gh run rerun" not in section
+    assert "label" not in section.replace("the previous `ship.yml` (the `ship` label)", "")
 
 
 def test_criterion_10_deploy_flow_github_token_no_push() -> None:

@@ -1,55 +1,139 @@
 name: Ship
 
-# Merges a labeled feature pull request into main after CI passes on the exact
-# tested commit. workflow_run workflows only run from the default branch.
+# Merges a finished feature pull request into main when the repository owner comments
+# /approved and ci passed on the pull request's exact head commit (decision D15).
+# issue_comment workflows run from the copy of this file on main, never from a pull
+# request branch. There is no checkout step: the script needs only gh and GH_REPO.
 on:
-  workflow_run:
-    workflows: [CI]
-    types: [completed]
+  issue_comment:
+    types: [created]
 
 permissions:
   contents: write
   pull-requests: write
+  checks: read
+
+concurrency:
+  group: ship-${{ github.event.issue.number }}
+  cancel-in-progress: false
 
 jobs:
   ship:
     runs-on: ubuntu-latest
-    # Guard 1: CI concluded with success.
-    # Guard 2: the CI run was triggered by a pull request.
-    # Guard 3: the tested branch is a feature branch.
-    # Guard 4: the tested branch is in this repository, not a fork.
+    # Guard 1: the comment is on a pull request.
+    # Guard 2: the commenter is the repository owner (compared by login).
+    # Guard 3: pre-filter so ordinary comments do not start a runner; the exact body
+    #          check is in the script.
     if: >-
-      github.event.workflow_run.conclusion == 'success'
-      && github.event.workflow_run.event == 'pull_request'
-      && startsWith(github.event.workflow_run.head_branch, 'feature/')
-      && github.event.workflow_run.head_repository.full_name == github.repository
+      github.event.issue.pull_request
+      && github.event.comment.user.login == github.repository_owner
+      && contains(github.event.comment.body, '/approved')
     steps:
-      - name: Merge the pull request if it is based on main and labeled ship
+      - name: Merge the pull request if the comment is exactly /approved and ci passed
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
-          PR_NUMBER: ${{ github.event.workflow_run.pull_requests[0].number }}
-          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
-          PR_HEAD_SHA: ${{ github.event.workflow_run.pull_requests[0].head.sha }}
+          PR_NUMBER: ${{ github.event.issue.number }}
+          COMMENT_BODY: ${{ github.event.comment.body }}
         run: |
-          if [ -z "$PR_NUMBER" ]; then
-            echo "No pull request on this run. Not merging."
+          set -eo pipefail
+          run_url="$GITHUB_SERVER_URL/$GH_REPO/actions/runs/$GITHUB_RUN_ID"
+
+          post() {
+            gh pr comment "$PR_NUMBER" --body "$1"
+          }
+
+          # Guard 4: the whole body, without carriage returns, trimmed and lowercased,
+          # is exactly /approved. No match: exit silently.
+          matched=$(python3 -c '
+          import os
+          body = os.environ["COMMENT_BODY"].replace("\r", "").strip(" \t\n").lower()
+          print("yes" if body == "/approved" else "no")
+          ')
+          if [ "$matched" != "yes" ]; then
             exit 0
           fi
-          # Guard 5: the pull request head is the commit CI tested.
-          if [ "$PR_HEAD_SHA" != "$HEAD_SHA" ]; then
-            echo "Pull request head is not the tested commit. Not merging."
-            exit 0
+
+          # Guard 5: the pull request is open, based on main, from a feature/* branch
+          # in this repository.
+          pr_json=$(gh pr view "$PR_NUMBER" --json state,baseRefName,headRefName,headRefOid,isCrossRepository)
+          failed=$(printf '%s' "$pr_json" | python3 -c '
+          import json, sys
+          d = json.load(sys.stdin)
+          if d.get("state") != "OPEN":
+              print("state")
+          elif d.get("baseRefName") != "main":
+              print("baseRefName")
+          elif not str(d.get("headRefName", "")).startswith("feature/"):
+              print("headRefName")
+          elif d.get("isCrossRepository") is not False:
+              print("isCrossRepository")
+          else:
+              print("ok")
+          ')
+          case "$failed" in
+            ok) ;;
+            state)
+              post "Not merging: the pull request state (state) is not OPEN."
+              exit 0 ;;
+            baseRefName)
+              post "Not merging: the base branch (baseRefName) is not main."
+              exit 0 ;;
+            headRefName)
+              post "Not merging: the head branch (headRefName) does not start with feature/."
+              exit 0 ;;
+            *)
+              post "Not merging: the pull request is from another repository (isCrossRepository)."
+              exit 0 ;;
+          esac
+
+          # Guard 6: the head sha is 40 hex characters. Fail closed otherwise.
+          HEAD_SHA=$(printf '%s' "$pr_json" | python3 -c '
+          import json, sys
+          print(str(json.load(sys.stdin).get("headRefOid") or ""))
+          ')
+          if ! [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            post "Not merging: the head commit sha (headRefOid) is missing or not 40 hex characters."
+            exit 1
           fi
-          base=$(gh pr view "$PR_NUMBER" --json baseRefName --jq .baseRefName)
-          # Guard 6: the pull request targets main.
-          if [ "$base" != "main" ]; then
-            echo "Base branch is $base, not main. Not merging."
-            exit 0
+
+          # Guard 7: the newest ci check run from github-actions on that sha passed.
+          runs_json=$(gh api "repos/$GH_REPO/commits/$HEAD_SHA/check-runs?check_name=ci&filter=latest")
+          ci_state=$(printf '%s' "$runs_json" | python3 -c '
+          import json, re, sys
+          runs = [
+              r for r in json.load(sys.stdin).get("check_runs", [])
+              if r.get("name") == "ci" and (r.get("app") or {}).get("slug") == "github-actions"
+          ]
+          if not runs:
+              print("none")
+          else:
+              newest = max(runs, key=lambda r: r["id"])
+              if newest.get("status") != "completed":
+                  print("running")
+              else:
+                  c = str(newest.get("conclusion") or "")
+                  print("done " + (c if re.fullmatch(r"[a-z_]+", c) else "unknown"))
+          ')
+          case "$ci_state" in
+            none)
+              post "CI has not run on $HEAD_SHA"
+              exit 0 ;;
+            running)
+              post "CI is still running on $HEAD_SHA; comment /approved again after it passes"
+              exit 0 ;;
+            "done success") ;;
+            "done "*)
+              post "CI concluded ${ci_state#done } on $HEAD_SHA; not merging"
+              exit 0 ;;
+            *)
+              post "CI state on $HEAD_SHA could not be read; not merging"
+              exit 1 ;;
+          esac
+
+          if gh pr merge "$PR_NUMBER" --merge --match-head-commit "$HEAD_SHA"; then
+            post "Merged $HEAD_SHA into main."
+          else
+            post "Merge of $HEAD_SHA was refused; see $run_url"
+            exit 1
           fi
-          # Guard 7: the pull request carries the ship label.
-          if ! gh pr view "$PR_NUMBER" --json labels --jq '.labels[].name' | grep -qx 'ship'; then
-            echo "Pull request has no ship label. Not merging."
-            exit 0
-          fi
-          gh pr merge "$PR_NUMBER" --merge --match-head-commit "$HEAD_SHA"

@@ -9,6 +9,7 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 import pytest
+from conftest import load_workflow
 
 from nba_bot.clock import FixedClock
 from nba_bot.config import load_config
@@ -344,11 +345,14 @@ def test_scaffold_pieces_still_hold() -> None:
     assert re.search(r"^name: CI$", ci, re.M)
     assert "pytest --cov=nba_bot --cov-branch --cov-fail-under=80" in ci
     assert "permissions:" in ci
-    ship = (ROOT / ".github/workflows/ship.yml").read_text()
+    ship_path = ROOT / ".github/workflows/ship.yml"
+    ship = ship_path.read_text()
     for n in range(1, 8):
-        assert f"Guard {n}:" in ship
-    assert "--match-head-commit" in ship
-    assert "head_repository.full_name == github.repository" in ship
+        assert ship.count(f"# Guard {n}:") == 1
+    ship_job = next(iter(load_workflow(ship_path)["jobs"].values()))
+    script = next(s["run"] for s in ship_job["steps"] if "run" in s)
+    assert "--match-head-commit" in script
+    assert "isCrossRepository" in script
     lines = (ROOT / ".gitignore").read_text().splitlines()
     for entry in ("state/", "telemetry/output/", ".claude/worktrees/"):
         assert entry in lines
