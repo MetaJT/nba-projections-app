@@ -1,7 +1,7 @@
 # 08: `ship.yml` merges on Jordan's `/approved` comment (D15), deploy doc, ship tests replaced
 
 **Feature:** data-providers
-**Status:** todo
+**Status:** merged (PR #27)
 
 > Built last in the feature. It merges into `feature/data-providers` like any ticket, but
 > takes effect only when feature 3 reaches `main` (`issue_comment` workflows run from the

@@ -28,3 +28,4 @@ One entry per ticket, added by the orchestrator when the ticket closes.
 | data-providers/05-espn-status-provider | data-providers | no | 1 (reviewer found undisclosed team relabelling in fixtures; builder re-trimmed; validator removed strict xfail and fixed a vacuous test) | no | None (Jordan pre-approved ticket merges) |
 | data-providers/06-cli-probe-and-probe-workflow | data-providers | yes | 0 (validator rerun after machine sleep) | no | None (Jordan pre-approved ticket merges) |
 | data-providers/07-ingest-job-and-command | data-providers | yes | 0 (builder and validator each resumed after machine sleep) | no | None (Jordan pre-approved ticket merges) |
+| data-providers/08-approved-comment-ship-workflow | data-providers | yes | 0 (builder and validator each resumed after machine sleep) | no | Decided /approved replaces the ship label (D15) |
