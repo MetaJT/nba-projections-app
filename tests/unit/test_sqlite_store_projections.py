@@ -3,7 +3,7 @@
 import inspect
 import json
 import sqlite3
-from dataclasses import fields, is_dataclass
+from dataclasses import FrozenInstanceError, fields, is_dataclass
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -225,7 +225,7 @@ def test_base_types() -> None:
         "projection_id", "did_play", "actual", "actual_minutes", "error", "evaluated_at",
     ]  # fmt: skip
     sr = StoredProjection(1, P, AT)
-    with pytest.raises(Exception):  # noqa: B017
+    with pytest.raises(FrozenInstanceError):
         sr.projection_id = 2  # type: ignore[misc]
 
 
@@ -243,7 +243,10 @@ def test_store_protocol_new_methods() -> None:
 
 
 def test_storage_does_not_import_projection() -> None:
-    for path in Path("nba_bot/storage").glob("*.py"):
+    storage = Path(__file__).resolve().parents[2] / "nba_bot" / "storage"
+    paths = list(storage.glob("*.py"))
+    assert paths, f"no .py files found in {storage}"
+    for path in paths:
         text = path.read_text()
         assert "nba_bot.projection" not in text
         assert "from .projection" not in text and "from ..projection" not in text
