@@ -1,4 +1,7 @@
 {
+  "meta": {
+    "note": "Source: https://site.api.espn.com/apis/site/v2/sports/basketball/nba/injuries, captured 2026-11-28 with curl. Trimmed to 7 teams in ESPN's order (Atlanta, Boston, Charlotte, Dallas, Milwaukee, Oklahoma City, San Antonio) and, per entry, to status, date, athlete.displayName and details (type, location, detail, side, returnDate). This is the same capture as injuries_mixed.json without the four hand-written entries. No value in it was edited by hand; entries sit under the team ESPN listed them under (including Mitchell Robinson under Boston Celtics and Tyler Herro, Jaime Jaquez Jr. and Kasparas Jakucionis under Milwaukee Bucks)."
+  },
   "status": "success",
   "injuries": [
     {
