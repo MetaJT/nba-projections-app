@@ -64,10 +64,11 @@ Each feature is built on its own feature branch, so a half-built feature never r
 
 1. The TPM opens a feature branch and cuts the feature into tickets.
 2. Tickets are built one at a time. Each ticket gets its own branch, cut from the feature branch, and one pull request back into it.
-3. A ticket's pull request merges into the feature branch after it passes CI, the validator, the reviewer, and Jordan's approval.
-4. When every ticket's pull request is approved and merged, the feature branch merges into `main` automatically, with no second approval.
+3. A ticket's pull request merges into the feature branch once it passes CI, the validator, and the reviewer. Jordan does not approve each ticket.
+4. When every ticket has merged and the validator's end-to-end tests pass on the whole feature, the orchestrator opens a pull request from the feature branch into `main` and tells Jordan it is ready.
+5. Jordan approves that pull request, and `ship.yml` merges it. The steps are in the deploy flow in `docs/ops/github-settings.md`.
 
-The automatic merge runs only if CI passes on the feature branch and the validator's end-to-end tests pass on the whole feature.
+No worker and not the orchestrator ever gives Jordan's approval for him.
 
 Features stay small enough to finish in a handful of tickets, so feature branches don't drift far from `main`. Parallel builders come later, once the line is proven.
 
@@ -77,7 +78,7 @@ Each worker is a Claude Code subagent with its own instructions file in `.claude
 
 When a worker finishes, the next one starts automatically with the handoff. The main Claude Code session acts as the line orchestrator and does the handing off. Workers can't simply call each other in a chain, because Claude Code limits nested subagents to three layers and the line has five workers. The orchestrator's rules are in `CLAUDE.md`.
 
-The line pauses only at the human gates: after the design, after the tickets, and at each ticket's pull request. Jordan starts each run by hand for now.
+The line pauses only at the human gates: after the design, after the tickets, and at the feature's pull request into `main`. Jordan starts each run by hand for now.
 
 ## Models
 
@@ -98,9 +99,11 @@ Jordan signs off at three points to start:
 
 1. The architect's technical design.
 2. The TPM's tickets.
-3. Each ticket's pull request, before it merges into the feature branch.
+3. Each feature's pull request into `main`. His approval there is the deploy.
 
-**Step-back rule:** once 3 features in a row go through with no changes from Jordan and no escalations, the design and ticket sign-offs are dropped. The pull request approval stays the longest, since it is the step that ships code.
+The first version of this design had Jordan approve every ticket's pull request. In practice he pre-approved ticket merges from the first feature on, because CI, the validator, and the reviewer already gate each ticket. The gate now sits at the feature, where the code ships. A pull request that is sent back three times still stops and comes to him.
+
+**Step-back rule:** once 3 features in a row go through with no changes from Jordan and no escalations, the design and ticket sign-offs are dropped. The approval of each feature into `main` stays the longest, since it is the step that ships code.
 
 The end goal is guardrails solid enough that Jordan isn't needed in the loop, and the factory can generate its own follow-up items when a new feature is called for.
 

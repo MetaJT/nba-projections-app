@@ -30,22 +30,28 @@ Jordan and his friends, in one private Discord server.
 
 **Stats projected:** Points, rebounds, assists.
 
-**Data:** Ingest league-wide game logs and team stats for context (opponent defense, pace), but publish projections only for tracked players.
+**Data:** Ingest league-wide game logs, team stats, and player positions for context (opponent defense, pace), but publish projections only for tracked players. Game logs cover the current season plus the three past seasons, loaded once as a backfill.
 
 ## Functional Requirements
 
 1. **Schedule detection:** Check the NBA schedule daily and find games involving tracked players.
 2. **Pre-game projection:** About 60 minutes before each tip-off, compute and post projections to a designated Discord channel.
 3. **Player status handling:** If a player is listed as out, post that instead of a projection. If questionable, post the projection with a flag.
-4. **Next-day eval:** Each morning, post a recap for the previous day's games: projected vs. actual, the miss for each stat, and running season averages of the error.
+4. **Next-day eval:** Each morning, post a recap for the previous day's games: projected vs. actual, the miss for each stat, and running season averages of the error. The eval also reports the benchmark model's error next to the posted model's, and splits the error between games where a key teammate sat and games where all of them played.
 5. **Persistence:** Store game logs, projections, and results for evaluation and future modeling.
 
-## Projection Method (v1: Statistical Baseline)
+## Projection Method (v1)
 
-- Weighted average of recent performance (e.g., last 5 and last 15 games, plus season average, weighted toward recency).
-- Adjust for opponent defensive rating for each stat and for game pace.
-- Adjust for expected minutes (recent minutes trend, back-to-backs).
-- Keep the method modular so an ML model can replace it later and be compared against the baseline.
+The method is defined in [docs/projection-spec.md](projection-spec.md), which is the source of truth for how projections are computed. In short:
+
+- A projection is expected minutes times per-minute rates, scaled for the opponent and for pace.
+- Minutes account for back-to-backs, injury returns, and blowout risk.
+- Points are built from shot attempts and shooting percentages, not from a points rate.
+- The opponent adjustment uses what a team allows overall and to the player's position.
+- Which key teammates played is recorded for each projection. The adjustment for it comes in v1.2.
+- The simple weighted-average model stays as a benchmark. It is stored and evaluated but not posted.
+- The full model goes live on the spec's starting values. Backtesting is built alongside launch and tunes them afterward.
+- Keep the method modular so an ML model can replace it later and be compared against it.
 
 ## Success Metrics
 
@@ -80,9 +86,9 @@ Targets can be adjusted as baseline data comes in.
 
 ## Roadmap
 
-1. **v1 (MVP):** 6 players, PTS/REB/AST, baseline model, pre-game posts plus next-day evals.
+1. **v1 (MVP):** 6 players, PTS/REB/AST from the full method in the projection spec, pre-game posts plus next-day evals. Teammate availability is recorded. Launches on starting values, then tuned by backtesting.
 2. **v1.1:** Add threes made, steals, blocks, and combos (PTS+REB+AST).
-3. **v1.2:** Better injury and lineup awareness (teammate absences affecting usage).
-4. **v2:** ML model trained on stored history, A/B tested against the baseline in evals.
+3. **v1.2:** The teammate adjustment (teammate absences affecting usage), built from the data v1 records.
+4. **v2:** ML model trained on stored history, A/B tested against the full method in evals.
 5. **v2.1:** Move to a paid data API with official injury feeds.
 6. **Later:** Expand the player list, slash commands (e.g., on-demand projection for any player), other sports.
