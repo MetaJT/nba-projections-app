@@ -111,3 +111,4 @@
 {"ticket": "08-approved-comment-ship-workflow", "feature": "data-providers", "worker": "validator", "model": "sonnet", "round": 1, "result": "passed", "reason": "report delivered before machine sleep; orchestrator verified push touched tests only", "started_at": "2026-11-29T19:29:18Z", "ended_at": "2026-11-30T00:45:45Z"}
 {"ticket": "08-approved-comment-ship-workflow", "feature": "data-providers", "worker": "reviewer", "model": "opus", "round": 1, "result": "passed", "reason": null, "started_at": "2026-11-30T00:45:45Z", "ended_at": "2026-11-30T02:12:29Z"}
 {"ticket": null, "feature": "data-providers", "worker": "validator (end-to-end)", "model": "sonnet", "round": 1, "result": "passed", "reason": null, "started_at": "", "ended_at": "2026-11-30T05:02:59Z"}
+{"ticket": null, "feature": "test-cleanup", "worker": "tpm", "model": "opus", "round": 1, "result": "passed", "reason": null, "started_at": "2026-12-03T02:02:33Z", "ended_at": "2026-12-03T02:11:00Z"}
