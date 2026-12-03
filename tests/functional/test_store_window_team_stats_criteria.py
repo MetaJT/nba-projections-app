@@ -10,6 +10,8 @@ import inspect
 import sqlite3
 import subprocess
 import sys
+import typing
+from collections.abc import Sequence
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -389,18 +391,32 @@ def test_criterion_16_empty_store_returns_empty_dict(db: Path) -> None:
 
 
 def test_criterion_17_store_declares_four_methods_with_design_signatures() -> None:
-    expected = {
-        "games_tipping_between": ["self", "start_utc", "end_utc"],
-        "team_played_on": ["self", "team_id", "game_date"],
-        "save_team_stats": ["self", "stats", "as_of", "at"],
-        "team_stats_as_of": ["self", "season", "on_or_before"],
+    # exact parameter and return types from design section 4.4
+    expected: dict[str, dict[str, Any]] = {
+        "games_tipping_between": {
+            "start_utc": datetime,
+            "end_utc": datetime,
+            "return": list[ScheduledGame],
+        },
+        "team_played_on": {"team_id": int, "game_date": date, "return": bool},
+        "save_team_stats": {
+            "stats": Sequence[TeamSeasonStats],
+            "as_of": date,
+            "at": datetime,
+            "return": type(None),
+        },
+        "team_stats_as_of": {
+            "season": str,
+            "on_or_before": date,
+            "return": dict[int, TeamSeasonStats],
+        },
     }
-    for name, params in expected.items():
-        assert list(inspect.signature(getattr(Store, name)).parameters) == params, name
-    assert "datetime" in str(inspect.signature(Store.games_tipping_between).parameters["end_utc"])
-    assert "date" in str(inspect.signature(Store.save_team_stats).parameters["as_of"])
-    assert "datetime" in str(inspect.signature(Store.save_team_stats).parameters["at"])
-    assert "TeamSeasonStats" in str(inspect.signature(Store.team_stats_as_of).return_annotation)
+    for name, hints in expected.items():
+        assert typing.get_type_hints(getattr(Store, name)) == hints, name
+        assert list(inspect.signature(getattr(Store, name)).parameters) == [
+            "self",
+            *[k for k in hints if k != "return"],
+        ], name
     for name in (
         "upsert_teams", "get_team", "upsert_players", "get_player", "last_fetched",
         "mark_fetched", "upsert_games", "get_game", "games_on", "upsert_player_game_logs",

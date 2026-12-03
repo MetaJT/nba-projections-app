@@ -6,10 +6,13 @@ tmp_path; stored text is read through a separate sqlite3 connection.
 
 from __future__ import annotations
 
+import hashlib
 import inspect
 import sqlite3
 import subprocess
 import sys
+import typing
+from collections.abc import Sequence
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -136,7 +139,21 @@ def test_criterion_1_games_and_logs_tables_and_columns(db: Path) -> None:
 
 def test_criterion_1_memory_store_has_tables_and_indexes() -> None:
     store = SqliteStore(":memory:")
-    store.upsert_games([_game()], AT)  # tables usable
+    conn = store._conn  # a :memory: database cannot be opened by a second connection
+    names = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    assert {"games", "player_game_logs"} <= names
+    indexes: set[tuple[str, tuple[str, ...]]] = set()
+    for table, index_name in conn.execute(
+        "SELECT tbl_name, name FROM sqlite_master WHERE type='index' "
+        "AND tbl_name IN ('games', 'player_game_logs') AND sql IS NOT NULL"
+    ).fetchall():
+        cols = tuple(r[2] for r in conn.execute(f"PRAGMA index_info({index_name})"))
+        indexes.add((table, cols))
+    assert indexes == {
+        ("games", ("tipoff_utc",)),
+        ("games", ("game_date",)),
+        ("player_game_logs", ("player_id", "game_date")),
+    }
     store.close()
 
 
@@ -188,9 +205,13 @@ def test_criterion_2_reopen_after_upgrade_preserves_data(db: Path) -> None:
     again.close()
 
 
+# SHA-256 of MIGRATIONS[0] (UTF-8) exactly as merged in ticket core/05, commit ca02b2d
+# (nba_bot/storage/migrations.py). Migrations are append-only, so this never changes.
+MIGRATION_1_SHA256 = "7220835e45a82b1f1130b7c926da8848097b710b6e7d42a471b5d21baebc7871"
+
+
 def test_criterion_2_migration_1_text_is_not_edited() -> None:
-    assert "games" not in MIGRATIONS[0]
-    assert "player_game_logs" not in MIGRATIONS[0]
+    assert hashlib.sha256(MIGRATIONS[0].encode()).hexdigest() == MIGRATION_1_SHA256
 
 
 # ---- criterion 3 ----
@@ -439,23 +460,26 @@ def test_criterion_9_no_logs_returns_empty_list(db: Path) -> None:
 
 
 def test_criterion_10_store_protocol_declares_six_new_methods() -> None:
-    expected = {
-        "upsert_games": ["self", "games", "at"],
-        "get_game": ["self", "game_id"],
-        "games_on": ["self", "game_date"],
-        "upsert_player_game_logs": ["self", "logs"],
-        "player_logs_before": ["self", "player_id", "season", "before"],
-        "get_game_log": ["self", "game_id", "player_id"],
+    # exact parameter and return types from design section 4.4
+    expected: dict[str, dict[str, Any]] = {
+        "upsert_games": {"games": Sequence[ScheduledGame], "at": datetime, "return": type(None)},
+        "get_game": {"game_id": str, "return": ScheduledGame | None},
+        "games_on": {"game_date": date, "return": list[ScheduledGame]},
+        "upsert_player_game_logs": {"logs": Sequence[PlayerGameLog], "return": type(None)},
+        "player_logs_before": {
+            "player_id": int,
+            "season": str,
+            "before": date,
+            "return": list[PlayerGameLog],
+        },
+        "get_game_log": {"game_id": str, "player_id": int, "return": PlayerGameLog | None},
     }
-    for name, params in expected.items():
-        sig = inspect.signature(getattr(Store, name))
-        assert list(sig.parameters) == params, name
-    assert "ScheduledGame" in str(inspect.signature(Store.upsert_games).parameters["games"])
-    assert "datetime" in str(inspect.signature(Store.upsert_games).parameters["at"].annotation)
-    assert "None" in str(inspect.signature(Store.get_game).return_annotation)
-    assert "None" in str(inspect.signature(Store.get_game_log).return_annotation)
-    assert "date" in str(inspect.signature(Store.games_on).parameters["game_date"].annotation)
-    assert "date" in str(inspect.signature(Store.player_logs_before).parameters["before"])
+    for name, hints in expected.items():
+        assert typing.get_type_hints(getattr(Store, name)) == hints, name
+        assert list(inspect.signature(getattr(Store, name)).parameters) == [
+            "self",
+            *[k for k in hints if k != "return"],
+        ], name
     for name in (
         "upsert_teams", "get_team", "upsert_players", "get_player", "last_fetched", "mark_fetched"
     ):  # fmt: skip
