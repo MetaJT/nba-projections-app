@@ -1,7 +1,7 @@
 # 02: Make the domain and store schema tests able to fail
 
 **Feature:** test-cleanup
-**Status:** todo
+**Status:** merged (PR #31)
 
 > **Cleanup ticket** for docs/standards/testing.md "Every test must be able to fail"
 > (approved by Jordan 2026-12-02), cut from these docs/factory/warnings.md rows, which are
