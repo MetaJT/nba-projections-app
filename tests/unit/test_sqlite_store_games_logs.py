@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from nba_bot.domain import GameStatus, PlayerGameLog, ScheduledGame, Team
-from nba_bot.storage.base import Store
+from nba_bot.storage.base import Store, StoreError
 from nba_bot.storage.migrations import MIGRATIONS
 from nba_bot.storage.sqlite_store import SqliteStore
 
@@ -149,7 +149,7 @@ def test_games_on() -> None:
 def test_games_batch_is_atomic() -> None:
     store = SqliteStore(":memory:")
     bad = replace(GAME, game_id="bad", season=None)  # type: ignore[arg-type]
-    with pytest.raises(sqlite3.IntegrityError):
+    with pytest.raises(StoreError):
         store.upsert_games([GAME, bad], AT)
     assert _count(store, "games") == 0
 
@@ -177,7 +177,7 @@ def test_log_upsert_updates() -> None:
 def test_logs_batch_is_atomic() -> None:
     store = SqliteStore(":memory:")
     bad = replace(_log("g2"), pts=None)  # type: ignore[arg-type]
-    with pytest.raises(sqlite3.IntegrityError):
+    with pytest.raises(StoreError):
         store.upsert_player_game_logs([_log("g1"), bad])
     assert _count(store, "player_game_logs") == 0
 
@@ -205,8 +205,8 @@ def test_player_logs_before() -> None:
 
 
 def test_store_protocol_signatures() -> None:
-    store: Store = SqliteStore(":memory:")
-    assert store is not None
+    _store: Store = SqliteStore(":memory:")
+    # mypy checks that SqliteStore conforms to Store; nothing to assert at runtime.
     expected = {
         "upsert_games": ["games", "at"],
         "get_game": ["game_id"],

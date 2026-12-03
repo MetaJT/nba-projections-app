@@ -1,12 +1,15 @@
 """Shared fixtures."""
 
 import importlib.util
+import re
 import socket
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from types import ModuleType
+from typing import Any
 
 import pytest
+import yaml
 
 LAUNCHER_PATH = Path(__file__).resolve().parents[1] / "telemetry" / "run_claude.py"
 
@@ -35,3 +38,24 @@ def load_launcher() -> Callable[[], ModuleType]:
         return module
 
     return _load
+
+
+def load_workflow(path: Path) -> dict[Any, Any]:
+    """Parse a workflow file with yaml.safe_load and return the top-level mapping."""
+    parsed = yaml.safe_load(path.read_text())
+    assert isinstance(parsed, dict)
+    return parsed
+
+
+def workflow_triggers(workflow: dict[Any, Any]) -> dict[str, Any]:
+    """Return the trigger block. YAML 1.1 parses the bare key `on` as the boolean True."""
+    block = workflow[True] if True in workflow else workflow["on"]
+    assert isinstance(block, dict)
+    return block
+
+
+def markdown_section(text: str, heading: str) -> str:
+    """Return a `##` section of a Markdown text, heading line included, up to the next `##`."""
+    match = re.search(rf"^## {re.escape(heading)}\n.*?(?=^## |\Z)", text, re.M | re.S)
+    assert match is not None, heading
+    return match.group(0)

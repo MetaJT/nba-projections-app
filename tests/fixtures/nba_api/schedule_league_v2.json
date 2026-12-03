@@ -1,0 +1,1904 @@
+{
+ "meta": {
+  "note": "Captured from ScheduleLeagueV2(season='2026-27') on 2026-11-29 UTC, trimmed to 2026-11-20..2026-12-03 plus two Cup knockout placeholders. One game (0022600327) was hand-edited to postponedStatus 'P' / 'PPD' because none was postponed in the live data; that edit is not captured."
+ },
+ "leagueSchedule": {
+  "seasonYear": "2026-27",
+  "leagueId": "00",
+  "gameDates": [
+   {
+    "gameDate": "11/20/2026 00:00:00",
+    "games": [
+     {
+      "gameId": "0022600043",
+      "gameCode": "20261120/CHAATL",
+      "gameStatus": 3,
+      "gameStatusText": "Final",
+      "gameDateTimeEst": "2026-11-20T19:00:00Z",
+      "gameDateTimeUTC": "2026-11-21T00:00:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "Emirates NBA Cup",
+      "homeTeam": {
+       "teamId": 1610612737,
+       "teamTricode": "ATL"
+      },
+      "awayTeam": {
+       "teamId": 1610612766,
+       "teamTricode": "CHA"
+      }
+     },
+     {
+      "gameId": "0022600044",
+      "gameCode": "20261120/ORLBKN",
+      "gameStatus": 3,
+      "gameStatusText": "Final",
+      "gameDateTimeEst": "2026-11-20T19:30:00Z",
+      "gameDateTimeUTC": "2026-11-21T00:30:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "Emirates NBA Cup",
+      "homeTeam": {
+       "teamId": 1610612751,
+       "teamTricode": "BKN"
+      },
+      "awayTeam": {
+       "teamId": 1610612753,
+       "teamTricode": "ORL"
+      }
+     },
+     {
+      "gameId": "0022600045",
+      "gameCode": "20261120/INDCLE",
+      "gameStatus": 3,
+      "gameStatusText": "Final",
+      "gameDateTimeEst": "2026-11-20T19:30:00Z",
+      "gameDateTimeUTC": "2026-11-21T00:30:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "Emirates NBA Cup",
+      "homeTeam": {
+       "teamId": 1610612739,
+       "teamTricode": "CLE"
+      },
+      "awayTeam": {
+       "teamId": 1610612754,
+       "teamTricode": "IND"
+      }
+     },
+     {
+      "gameId": "0022600046",
+      "gameCode": "20261120/TORDET",
+      "gameStatus": 3,
+      "gameStatusText": "Final",
+      "gameDateTimeEst": "2026-11-20T19:30:00Z",
+      "gameDateTimeUTC": "2026-11-21T00:30:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "Emirates NBA Cup",
+      "homeTeam": {
+       "teamId": 1610612765,
+       "teamTricode": "DET"
+      },
+      "awayTeam": {
+       "teamId": 1610612761,
+       "teamTricode": "TOR"
+      }
+     },
+     {
+      "gameId": "0022600047",
+      "gameCode": "20261120/WASCHI",
+      "gameStatus": 3,
+      "gameStatusText": "Final",
+      "gameDateTimeEst": "2026-11-20T20:00:00Z",
+      "gameDateTimeUTC": "2026-11-21T01:00:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "Emirates NBA Cup",
+      "homeTeam": {
+       "teamId": 1610612741,
+       "teamTricode": "CHI"
+      },
+      "awayTeam": {
+       "teamId": 1610612764,
+       "teamTricode": "WAS"
+      }
+     },
+     {
+      "gameId": "0022600048",
+      "gameCode": "20261120/NOPOKC",
+      "gameStatus": 3,
+      "gameStatusText": "Final",
+      "gameDateTimeEst": "2026-11-20T20:00:00Z",
+      "gameDateTimeUTC": "2026-11-21T01:00:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "Emirates NBA Cup",
+      "homeTeam": {
+       "teamId": 1610612760,
+       "teamTricode": "OKC"
+      },
+      "awayTeam": {
+       "teamId": 1610612740,
+       "teamTricode": "NOP"
+      }
+     },
+     {
+      "gameId": "0022600049",
+      "gameCode": "20261120/PHXUTA",
+      "gameStatus": 3,
+      "gameStatusText": "Final",
+      "gameDateTimeEst": "2026-11-20T21:30:00Z",
+      "gameDateTimeUTC": "2026-11-21T02:30:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "Emirates NBA Cup",
+      "homeTeam": {
+       "teamId": 1610612762,
+       "teamTricode": "UTA"
+      },
+      "awayTeam": {
+       "teamId": 1610612756,
+       "teamTricode": "PHX"
+      }
+     },
+     {
+      "gameId": "0022600050",
+      "gameCode": "20261120/HOUDEN",
+      "gameStatus": 3,
+      "gameStatusText": "Final",
+      "gameDateTimeEst": "2026-11-20T22:00:00Z",
+      "gameDateTimeUTC": "2026-11-21T03:00:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "Emirates NBA Cup",
+      "homeTeam": {
+       "teamId": 1610612743,
+       "teamTricode": "DEN"
+      },
+      "awayTeam": {
+       "teamId": 1610612745,
+       "teamTricode": "HOU"
+      }
+     },
+     {
+      "gameId": "0022600051",
+      "gameCode": "20261120/SACLAL",
+      "gameStatus": 3,
+      "gameStatusText": "Final",
+      "gameDateTimeEst": "2026-11-20T22:00:00Z",
+      "gameDateTimeUTC": "2026-11-21T03:00:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "Emirates NBA Cup",
+      "homeTeam": {
+       "teamId": 1610612747,
+       "teamTricode": "LAL"
+      },
+      "awayTeam": {
+       "teamId": 1610612758,
+       "teamTricode": "SAC"
+      }
+     }
+    ]
+   },
+   {
+    "gameDate": "11/21/2026 00:00:00",
+    "games": [
+     {
+      "gameId": "0022600274",
+      "gameCode": "20261121/MILPHI",
+      "gameStatus": 3,
+      "gameStatusText": "Final",
+      "gameDateTimeEst": "2026-11-21T13:00:00Z",
+      "gameDateTimeUTC": "2026-11-21T18:00:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "",
+      "homeTeam": {
+       "teamId": 1610612755,
+       "teamTricode": "PHI"
+      },
+      "awayTeam": {
+       "teamId": 1610612749,
+       "teamTricode": "MIL"
+      }
+     },
+     {
+      "gameId": "0022600275",
+      "gameCode": "20261121/PORNYK",
+      "gameStatus": 3,
+      "gameStatusText": "Final",
+      "gameDateTimeEst": "2026-11-21T19:30:00Z",
+      "gameDateTimeUTC": "2026-11-22T00:30:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "",
+      "homeTeam": {
+       "teamId": 1610612752,
+       "teamTricode": "NYK"
+      },
+      "awayTeam": {
+       "teamId": 1610612757,
+       "teamTricode": "POR"
+      }
+     },
+     {
+      "gameId": "0022600276",
+      "gameCode": "20261121/LACDAL",
+      "gameStatus": 3,
+      "gameStatusText": "Final",
+      "gameDateTimeEst": "2026-11-21T20:00:00Z",
+      "gameDateTimeUTC": "2026-11-22T01:00:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "",
+      "homeTeam": {
+       "teamId": 1610612742,
+       "teamTricode": "DAL"
+      },
+      "awayTeam": {
+       "teamId": 1610612746,
+       "teamTricode": "LAC"
+      }
+     },
+     {
+      "gameId": "0022600277",
+      "gameCode": "20261121/MEMMIN",
+      "gameStatus": 3,
+      "gameStatusText": "Final",
+      "gameDateTimeEst": "2026-11-21T20:00:00Z",
+      "gameDateTimeUTC": "2026-11-22T01:00:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "",
+      "homeTeam": {
+       "teamId": 1610612750,
+       "teamTricode": "MIN"
+      },
+      "awayTeam": {
+       "teamId": 1610612763,
+       "teamTricode": "MEM"
+      }
+     },
+     {
+      "gameId": "0022600278",
+      "gameCode": "20261121/NOPSAS",
+      "gameStatus": 3,
+      "gameStatusText": "Final",
+      "gameDateTimeEst": "2026-11-21T20:00:00Z",
+      "gameDateTimeUTC": "2026-11-22T01:00:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "",
+      "homeTeam": {
+       "teamId": 1610612759,
+       "teamTricode": "SAS"
+      },
+      "awayTeam": {
+       "teamId": 1610612740,
+       "teamTricode": "NOP"
+      }
+     },
+     {
+      "gameId": "0022600279",
+      "gameCode": "20261121/BOSSAC",
+      "gameStatus": 3,
+      "gameStatusText": "Final",
+      "gameDateTimeEst": "2026-11-21T22:00:00Z",
+      "gameDateTimeUTC": "2026-11-22T03:00:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "",
+      "homeTeam": {
+       "teamId": 1610612758,
+       "teamTricode": "SAC"
+      },
+      "awayTeam": {
+       "teamId": 1610612738,
+       "teamTricode": "BOS"
+      }
+     }
+    ]
+   },
+   {
+    "gameDate": "11/22/2026 00:00:00",
+    "games": [
+     {
+      "gameId": "0022600280",
+      "gameCode": "20261122/DETATL",
+      "gameStatus": 3,
+      "gameStatusText": "Final",
+      "gameDateTimeEst": "2026-11-22T15:30:00Z",
+      "gameDateTimeUTC": "2026-11-22T20:30:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "",
+      "homeTeam": {
+       "teamId": 1610612737,
+       "teamTricode": "ATL"
+      },
+      "awayTeam": {
+       "teamId": 1610612765,
+       "teamTricode": "DET"
+      }
+     },
+     {
+      "gameId": "0022600281",
+      "gameCode": "20261122/OKCMIA",
+      "gameStatus": 3,
+      "gameStatusText": "Final",
+      "gameDateTimeEst": "2026-11-22T18:00:00Z",
+      "gameDateTimeUTC": "2026-11-22T23:00:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "",
+      "homeTeam": {
+       "teamId": 1610612748,
+       "teamTricode": "MIA"
+      },
+      "awayTeam": {
+       "teamId": 1610612760,
+       "teamTricode": "OKC"
+      }
+     },
+     {
+      "gameId": "0022600282",
+      "gameCode": "20261122/ORLWAS",
+      "gameStatus": 3,
+      "gameStatusText": "Final",
+      "gameDateTimeEst": "2026-11-22T19:00:00Z",
+      "gameDateTimeUTC": "2026-11-23T00:00:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "",
+      "homeTeam": {
+       "teamId": 1610612764,
+       "teamTricode": "WAS"
+      },
+      "awayTeam": {
+       "teamId": 1610612753,
+       "teamTricode": "ORL"
+      }
+     },
+     {
+      "gameId": "0022600283",
+      "gameCode": "20261122/DENCHI",
+      "gameStatus": 3,
+      "gameStatusText": "Final/OT",
+      "gameDateTimeEst": "2026-11-22T19:00:00Z",
+      "gameDateTimeUTC": "2026-11-23T00:00:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "",
+      "homeTeam": {
+       "teamId": 1610612741,
+       "teamTricode": "CHI"
+      },
+      "awayTeam": {
+       "teamId": 1610612743,
+       "teamTricode": "DEN"
+      }
+     },
+     {
+      "gameId": "0022600284",
+      "gameCode": "20261122/DALUTA",
+      "gameStatus": 3,
+      "gameStatusText": "Final",
+      "gameDateTimeEst": "2026-11-22T19:00:00Z",
+      "gameDateTimeUTC": "2026-11-23T00:00:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "",
+      "homeTeam": {
+       "teamId": 1610612762,
+       "teamTricode": "UTA"
+      },
+      "awayTeam": {
+       "teamId": 1610612742,
+       "teamTricode": "DAL"
+      }
+     },
+     {
+      "gameId": "0022600285",
+      "gameCode": "20261122/INDNYK",
+      "gameStatus": 3,
+      "gameStatusText": "Final",
+      "gameDateTimeEst": "2026-11-22T20:00:00Z",
+      "gameDateTimeUTC": "2026-11-23T01:00:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "",
+      "homeTeam": {
+       "teamId": 1610612752,
+       "teamTricode": "NYK"
+      },
+      "awayTeam": {
+       "teamId": 1610612754,
+       "teamTricode": "IND"
+      }
+     },
+     {
+      "gameId": "0022600286",
+      "gameCode": "20261122/BOSGSW",
+      "gameStatus": 3,
+      "gameStatusText": "Final",
+      "gameDateTimeEst": "2026-11-22T20:30:00Z",
+      "gameDateTimeUTC": "2026-11-23T01:30:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "",
+      "homeTeam": {
+       "teamId": 1610612744,
+       "teamTricode": "GSW"
+      },
+      "awayTeam": {
+       "teamId": 1610612738,
+       "teamTricode": "BOS"
+      }
+     }
+    ]
+   },
+   {
+    "gameDate": "11/23/2026 00:00:00",
+    "games": [
+     {
+      "gameId": "0022600287",
+      "gameCode": "20261123/MEMCHA",
+      "gameStatus": 3,
+      "gameStatusText": "Final",
+      "gameDateTimeEst": "2026-11-23T19:00:00Z",
+      "gameDateTimeUTC": "2026-11-24T00:00:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "",
+      "homeTeam": {
+       "teamId": 1610612766,
+       "teamTricode": "CHA"
+      },
+      "awayTeam": {
+       "teamId": 1610612763,
+       "teamTricode": "MEM"
+      }
+     },
+     {
+      "gameId": "0022600288",
+      "gameCode": "20261123/PORPHI",
+      "gameStatus": 3,
+      "gameStatusText": "Final",
+      "gameDateTimeEst": "2026-11-23T19:00:00Z",
+      "gameDateTimeUTC": "2026-11-24T00:00:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "",
+      "homeTeam": {
+       "teamId": 1610612755,
+       "teamTricode": "PHI"
+      },
+      "awayTeam": {
+       "teamId": 1610612757,
+       "teamTricode": "POR"
+      }
+     },
+     {
+      "gameId": "0022600289",
+      "gameCode": "20261123/OKCIND",
+      "gameStatus": 3,
+      "gameStatusText": "Final",
+      "gameDateTimeEst": "2026-11-23T19:30:00Z",
+      "gameDateTimeUTC": "2026-11-24T00:30:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "",
+      "homeTeam": {
+       "teamId": 1610612754,
+       "teamTricode": "IND"
+      },
+      "awayTeam": {
+       "teamId": 1610612760,
+       "teamTricode": "OKC"
+      }
+     },
+     {
+      "gameId": "0022600290",
+      "gameCode": "20261123/MILTOR",
+      "gameStatus": 3,
+      "gameStatusText": "Final",
+      "gameDateTimeEst": "2026-11-23T19:30:00Z",
+      "gameDateTimeUTC": "2026-11-24T00:30:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "",
+      "homeTeam": {
+       "teamId": 1610612761,
+       "teamTricode": "TOR"
+      },
+      "awayTeam": {
+       "teamId": 1610612749,
+       "teamTricode": "MIL"
+      }
+     },
+     {
+      "gameId": "0022600291",
+      "gameCode": "20261123/BKNMIN",
+      "gameStatus": 3,
+      "gameStatusText": "Final",
+      "gameDateTimeEst": "2026-11-23T19:30:00Z",
+      "gameDateTimeUTC": "2026-11-24T00:30:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "",
+      "homeTeam": {
+       "teamId": 1610612750,
+       "teamTricode": "MIN"
+      },
+      "awayTeam": {
+       "teamId": 1610612751,
+       "teamTricode": "BKN"
+      }
+     },
+     {
+      "gameId": "0022600292",
+      "gameCode": "20261123/CLECHI",
+      "gameStatus": 3,
+      "gameStatusText": "Final",
+      "gameDateTimeEst": "2026-11-23T20:00:00Z",
+      "gameDateTimeUTC": "2026-11-24T01:00:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "",
+      "homeTeam": {
+       "teamId": 1610612741,
+       "teamTricode": "CHI"
+      },
+      "awayTeam": {
+       "teamId": 1610612739,
+       "teamTricode": "CLE"
+      }
+     },
+     {
+      "gameId": "0022600293",
+      "gameCode": "20261123/PHXNOP",
+      "gameStatus": 3,
+      "gameStatusText": "Final/OT",
+      "gameDateTimeEst": "2026-11-23T20:00:00Z",
+      "gameDateTimeUTC": "2026-11-24T01:00:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "",
+      "homeTeam": {
+       "teamId": 1610612740,
+       "teamTricode": "NOP"
+      },
+      "awayTeam": {
+       "teamId": 1610612756,
+       "teamTricode": "PHX"
+      }
+     },
+     {
+      "gameId": "0022600294",
+      "gameCode": "20261123/LACHOU",
+      "gameStatus": 3,
+      "gameStatusText": "Final",
+      "gameDateTimeEst": "2026-11-23T20:30:00Z",
+      "gameDateTimeUTC": "2026-11-24T01:30:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "",
+      "homeTeam": {
+       "teamId": 1610612745,
+       "teamTricode": "HOU"
+      },
+      "awayTeam": {
+       "teamId": 1610612746,
+       "teamTricode": "LAC"
+      }
+     },
+     {
+      "gameId": "0022600295",
+      "gameCode": "20261123/UTALAL",
+      "gameStatus": 3,
+      "gameStatusText": "Final",
+      "gameDateTimeEst": "2026-11-23T22:00:00Z",
+      "gameDateTimeUTC": "2026-11-24T03:00:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "",
+      "homeTeam": {
+       "teamId": 1610612747,
+       "teamTricode": "LAL"
+      },
+      "awayTeam": {
+       "teamId": 1610612762,
+       "teamTricode": "UTA"
+      }
+     },
+     {
+      "gameId": "0022600296",
+      "gameCode": "20261123/SASSAC",
+      "gameStatus": 3,
+      "gameStatusText": "Final",
+      "gameDateTimeEst": "2026-11-23T22:00:00Z",
+      "gameDateTimeUTC": "2026-11-24T03:00:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "",
+      "homeTeam": {
+       "teamId": 1610612758,
+       "teamTricode": "SAC"
+      },
+      "awayTeam": {
+       "teamId": 1610612759,
+       "teamTricode": "SAS"
+      }
+     }
+    ]
+   },
+   {
+    "gameDate": "11/24/2026 00:00:00",
+    "games": [
+     {
+      "gameId": "0022600052",
+      "gameCode": "20261124/DETORL",
+      "gameStatus": 3,
+      "gameStatusText": "Final",
+      "gameDateTimeEst": "2026-11-24T19:00:00Z",
+      "gameDateTimeUTC": "2026-11-25T00:00:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "Emirates NBA Cup",
+      "homeTeam": {
+       "teamId": 1610612753,
+       "teamTricode": "ORL"
+      },
+      "awayTeam": {
+       "teamId": 1610612765,
+       "teamTricode": "DET"
+      }
+     },
+     {
+      "gameId": "0022600053",
+      "gameCode": "20261124/BOSWAS",
+      "gameStatus": 3,
+      "gameStatusText": "Final",
+      "gameDateTimeEst": "2026-11-24T20:00:00Z",
+      "gameDateTimeUTC": "2026-11-25T01:00:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "Emirates NBA Cup",
+      "homeTeam": {
+       "teamId": 1610612764,
+       "teamTricode": "WAS"
+      },
+      "awayTeam": {
+       "teamId": 1610612738,
+       "teamTricode": "BOS"
+      }
+     },
+     {
+      "gameId": "0022600054",
+      "gameCode": "20261124/DALDEN",
+      "gameStatus": 3,
+      "gameStatusText": "Final",
+      "gameDateTimeEst": "2026-11-24T22:00:00Z",
+      "gameDateTimeUTC": "2026-11-25T03:00:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "Emirates NBA Cup",
+      "homeTeam": {
+       "teamId": 1610612743,
+       "teamTricode": "DEN"
+      },
+      "awayTeam": {
+       "teamId": 1610612742,
+       "teamTricode": "DAL"
+      }
+     }
+    ]
+   },
+   {
+    "gameDate": "11/25/2026 00:00:00",
+    "games": [
+     {
+      "gameId": "0022600055",
+      "gameCode": "20261125/MIAPHI",
+      "gameStatus": 3,
+      "gameStatusText": "Final",
+      "gameDateTimeEst": "2026-11-25T17:00:00Z",
+      "gameDateTimeUTC": "2026-11-25T22:00:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "Emirates NBA Cup",
+      "homeTeam": {
+       "teamId": 1610612755,
+       "teamTricode": "PHI"
+      },
+      "awayTeam": {
+       "teamId": 1610612748,
+       "teamTricode": "MIA"
+      }
+     },
+     {
+      "gameId": "0022600056",
+      "gameCode": "20261125/CHICHA",
+      "gameStatus": 3,
+      "gameStatusText": "Final",
+      "gameDateTimeEst": "2026-11-25T19:00:00Z",
+      "gameDateTimeUTC": "2026-11-26T00:00:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "Emirates NBA Cup",
+      "homeTeam": {
+       "teamId": 1610612766,
+       "teamTricode": "CHA"
+      },
+      "awayTeam": {
+       "teamId": 1610612741,
+       "teamTricode": "CHI"
+      }
+     },
+     {
+      "gameId": "0022600057",
+      "gameCode": "20261125/CLENYK",
+      "gameStatus": 3,
+      "gameStatusText": "Final",
+      "gameDateTimeEst": "2026-11-25T19:30:00Z",
+      "gameDateTimeUTC": "2026-11-26T00:30:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "Emirates NBA Cup",
+      "homeTeam": {
+       "teamId": 1610612752,
+       "teamTricode": "NYK"
+      },
+      "awayTeam": {
+       "teamId": 1610612739,
+       "teamTricode": "CLE"
+      }
+     },
+     {
+      "gameId": "0022600058",
+      "gameCode": "20261125/MINOKC",
+      "gameStatus": 3,
+      "gameStatusText": "Final",
+      "gameDateTimeEst": "2026-11-25T19:30:00Z",
+      "gameDateTimeUTC": "2026-11-26T00:30:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "Emirates NBA Cup",
+      "homeTeam": {
+       "teamId": 1610612760,
+       "teamTricode": "OKC"
+      },
+      "awayTeam": {
+       "teamId": 1610612750,
+       "teamTricode": "MIN"
+      }
+     },
+     {
+      "gameId": "0022600059",
+      "gameCode": "20261125/LACMEM",
+      "gameStatus": 3,
+      "gameStatusText": "Final",
+      "gameDateTimeEst": "2026-11-25T20:00:00Z",
+      "gameDateTimeUTC": "2026-11-26T01:00:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "Emirates NBA Cup",
+      "homeTeam": {
+       "teamId": 1610612763,
+       "teamTricode": "MEM"
+      },
+      "awayTeam": {
+       "teamId": 1610612746,
+       "teamTricode": "LAC"
+      }
+     },
+     {
+      "gameId": "0022600060",
+      "gameCode": "20261125/BKNMIL",
+      "gameStatus": 3,
+      "gameStatusText": "Final",
+      "gameDateTimeEst": "2026-11-25T20:00:00Z",
+      "gameDateTimeUTC": "2026-11-26T01:00:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "Emirates NBA Cup",
+      "homeTeam": {
+       "teamId": 1610612749,
+       "teamTricode": "MIL"
+      },
+      "awayTeam": {
+       "teamId": 1610612751,
+       "teamTricode": "BKN"
+      }
+     },
+     {
+      "gameId": "0022600061",
+      "gameCode": "20261125/PHXHOU",
+      "gameStatus": 3,
+      "gameStatusText": "Final",
+      "gameDateTimeEst": "2026-11-25T20:30:00Z",
+      "gameDateTimeUTC": "2026-11-26T01:30:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "Emirates NBA Cup",
+      "homeTeam": {
+       "teamId": 1610612745,
+       "teamTricode": "HOU"
+      },
+      "awayTeam": {
+       "teamId": 1610612756,
+       "teamTricode": "PHX"
+      }
+     },
+     {
+      "gameId": "0022600062",
+      "gameCode": "20261125/SACGSW",
+      "gameStatus": 3,
+      "gameStatusText": "Final",
+      "gameDateTimeEst": "2026-11-25T22:00:00Z",
+      "gameDateTimeUTC": "2026-11-26T03:00:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "Emirates NBA Cup",
+      "homeTeam": {
+       "teamId": 1610612744,
+       "teamTricode": "GSW"
+      },
+      "awayTeam": {
+       "teamId": 1610612758,
+       "teamTricode": "SAC"
+      }
+     },
+     {
+      "gameId": "0022600063",
+      "gameCode": "20261125/SASPOR",
+      "gameStatus": 3,
+      "gameStatusText": "Final",
+      "gameDateTimeEst": "2026-11-25T22:00:00Z",
+      "gameDateTimeUTC": "2026-11-26T03:00:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "Emirates NBA Cup",
+      "homeTeam": {
+       "teamId": 1610612757,
+       "teamTricode": "POR"
+      },
+      "awayTeam": {
+       "teamId": 1610612759,
+       "teamTricode": "SAS"
+      }
+     }
+    ]
+   },
+   {
+    "gameDate": "11/27/2026 00:00:00",
+    "games": [
+     {
+      "gameId": "0022600064",
+      "gameCode": "20261127/MIANYK",
+      "gameStatus": 3,
+      "gameStatusText": "Final",
+      "gameDateTimeEst": "2026-11-27T19:00:00Z",
+      "gameDateTimeUTC": "2026-11-28T00:00:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "Emirates NBA Cup",
+      "homeTeam": {
+       "teamId": 1610612752,
+       "teamTricode": "NYK"
+      },
+      "awayTeam": {
+       "teamId": 1610612748,
+       "teamTricode": "MIA"
+      }
+     },
+     {
+      "gameId": "0022600065",
+      "gameCode": "20261127/MILDET",
+      "gameStatus": 3,
+      "gameStatusText": "Final",
+      "gameDateTimeEst": "2026-11-27T19:30:00Z",
+      "gameDateTimeUTC": "2026-11-28T00:30:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "Emirates NBA Cup",
+      "homeTeam": {
+       "teamId": 1610612765,
+       "teamTricode": "DET"
+      },
+      "awayTeam": {
+       "teamId": 1610612749,
+       "teamTricode": "MIL"
+      }
+     },
+     {
+      "gameId": "0022600066",
+      "gameCode": "20261127/PHIIND",
+      "gameStatus": 3,
+      "gameStatusText": "Final",
+      "gameDateTimeEst": "2026-11-27T19:30:00Z",
+      "gameDateTimeUTC": "2026-11-28T00:30:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "Emirates NBA Cup",
+      "homeTeam": {
+       "teamId": 1610612754,
+       "teamTricode": "IND"
+      },
+      "awayTeam": {
+       "teamId": 1610612755,
+       "teamTricode": "PHI"
+      }
+     },
+     {
+      "gameId": "0022600067",
+      "gameCode": "20261127/BKNTOR",
+      "gameStatus": 3,
+      "gameStatusText": "Final",
+      "gameDateTimeEst": "2026-11-27T19:30:00Z",
+      "gameDateTimeUTC": "2026-11-28T00:30:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "Emirates NBA Cup",
+      "homeTeam": {
+       "teamId": 1610612761,
+       "teamTricode": "TOR"
+      },
+      "awayTeam": {
+       "teamId": 1610612751,
+       "teamTricode": "BKN"
+      }
+     },
+     {
+      "gameId": "0022600068",
+      "gameCode": "20261127/ATLBOS",
+      "gameStatus": 3,
+      "gameStatusText": "Final",
+      "gameDateTimeEst": "2026-11-27T20:00:00Z",
+      "gameDateTimeUTC": "2026-11-28T01:00:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "Emirates NBA Cup",
+      "homeTeam": {
+       "teamId": 1610612738,
+       "teamTricode": "BOS"
+      },
+      "awayTeam": {
+       "teamId": 1610612737,
+       "teamTricode": "ATL"
+      }
+     },
+     {
+      "gameId": "0022600069",
+      "gameCode": "20261127/MEMMIN",
+      "gameStatus": 3,
+      "gameStatusText": "Final",
+      "gameDateTimeEst": "2026-11-27T20:30:00Z",
+      "gameDateTimeUTC": "2026-11-28T01:30:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "Emirates NBA Cup",
+      "homeTeam": {
+       "teamId": 1610612750,
+       "teamTricode": "MIN"
+      },
+      "awayTeam": {
+       "teamId": 1610612763,
+       "teamTricode": "MEM"
+      }
+     },
+     {
+      "gameId": "0022600070",
+      "gameCode": "20261127/DALPHX",
+      "gameStatus": 3,
+      "gameStatusText": "Final",
+      "gameDateTimeEst": "2026-11-27T21:00:00Z",
+      "gameDateTimeUTC": "2026-11-28T02:00:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "Emirates NBA Cup",
+      "homeTeam": {
+       "teamId": 1610612756,
+       "teamTricode": "PHX"
+      },
+      "awayTeam": {
+       "teamId": 1610612742,
+       "teamTricode": "DAL"
+      }
+     },
+     {
+      "gameId": "0022600071",
+      "gameCode": "20261127/LALSAS",
+      "gameStatus": 3,
+      "gameStatusText": "Final",
+      "gameDateTimeEst": "2026-11-27T21:30:00Z",
+      "gameDateTimeUTC": "2026-11-28T02:30:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "Emirates NBA Cup",
+      "homeTeam": {
+       "teamId": 1610612759,
+       "teamTricode": "SAS"
+      },
+      "awayTeam": {
+       "teamId": 1610612747,
+       "teamTricode": "LAL"
+      }
+     },
+     {
+      "gameId": "0022600072",
+      "gameCode": "20261127/DENUTA",
+      "gameStatus": 3,
+      "gameStatusText": "Final",
+      "gameDateTimeEst": "2026-11-27T21:30:00Z",
+      "gameDateTimeUTC": "2026-11-28T02:30:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "Emirates NBA Cup",
+      "homeTeam": {
+       "teamId": 1610612762,
+       "teamTricode": "UTA"
+      },
+      "awayTeam": {
+       "teamId": 1610612743,
+       "teamTricode": "DEN"
+      }
+     },
+     {
+      "gameId": "0022600073",
+      "gameCode": "20261127/NOPLAC",
+      "gameStatus": 3,
+      "gameStatusText": "Final",
+      "gameDateTimeEst": "2026-11-27T21:30:00Z",
+      "gameDateTimeUTC": "2026-11-28T02:30:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "Emirates NBA Cup",
+      "homeTeam": {
+       "teamId": 1610612746,
+       "teamTricode": "LAC"
+      },
+      "awayTeam": {
+       "teamId": 1610612740,
+       "teamTricode": "NOP"
+      }
+     },
+     {
+      "gameId": "0022600074",
+      "gameCode": "20261127/GSWPOR",
+      "gameStatus": 3,
+      "gameStatusText": "Final",
+      "gameDateTimeEst": "2026-11-27T21:30:00Z",
+      "gameDateTimeUTC": "2026-11-28T02:30:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "Emirates NBA Cup",
+      "homeTeam": {
+       "teamId": 1610612757,
+       "teamTricode": "POR"
+      },
+      "awayTeam": {
+       "teamId": 1610612744,
+       "teamTricode": "GSW"
+      }
+     }
+    ]
+   },
+   {
+    "gameDate": "11/28/2026 00:00:00",
+    "games": [
+     {
+      "gameId": "0022600297",
+      "gameCode": "20261128/ORLWAS",
+      "gameStatus": 3,
+      "gameStatusText": "Final",
+      "gameDateTimeEst": "2026-11-28T17:00:00Z",
+      "gameDateTimeUTC": "2026-11-28T22:00:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "",
+      "homeTeam": {
+       "teamId": 1610612764,
+       "teamTricode": "WAS"
+      },
+      "awayTeam": {
+       "teamId": 1610612753,
+       "teamTricode": "ORL"
+      }
+     },
+     {
+      "gameId": "0022600298",
+      "gameCode": "20261128/BKNCHA",
+      "gameStatus": 3,
+      "gameStatusText": "Final",
+      "gameDateTimeEst": "2026-11-28T18:00:00Z",
+      "gameDateTimeUTC": "2026-11-28T23:00:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "",
+      "homeTeam": {
+       "teamId": 1610612766,
+       "teamTricode": "CHA"
+      },
+      "awayTeam": {
+       "teamId": 1610612751,
+       "teamTricode": "BKN"
+      }
+     },
+     {
+      "gameId": "0022600299",
+      "gameCode": "20261128/INDCHI",
+      "gameStatus": 3,
+      "gameStatusText": "Final",
+      "gameDateTimeEst": "2026-11-28T20:00:00Z",
+      "gameDateTimeUTC": "2026-11-29T01:00:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "",
+      "homeTeam": {
+       "teamId": 1610612741,
+       "teamTricode": "CHI"
+      },
+      "awayTeam": {
+       "teamId": 1610612754,
+       "teamTricode": "IND"
+      }
+     },
+     {
+      "gameId": "0022600300",
+      "gameCode": "20261128/OKCMIL",
+      "gameStatus": 3,
+      "gameStatusText": "Final",
+      "gameDateTimeEst": "2026-11-28T20:00:00Z",
+      "gameDateTimeUTC": "2026-11-29T01:00:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "",
+      "homeTeam": {
+       "teamId": 1610612749,
+       "teamTricode": "MIL"
+      },
+      "awayTeam": {
+       "teamId": 1610612760,
+       "teamTricode": "OKC"
+      }
+     },
+     {
+      "gameId": "0022600301",
+      "gameCode": "20261128/PHIHOU",
+      "gameStatus": 3,
+      "gameStatusText": "Final",
+      "gameDateTimeEst": "2026-11-28T20:30:00Z",
+      "gameDateTimeUTC": "2026-11-29T01:30:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "",
+      "homeTeam": {
+       "teamId": 1610612745,
+       "teamTricode": "HOU"
+      },
+      "awayTeam": {
+       "teamId": 1610612755,
+       "teamTricode": "PHI"
+      }
+     }
+    ]
+   },
+   {
+    "gameDate": "11/29/2026 00:00:00",
+    "games": [
+     {
+      "gameId": "0022600302",
+      "gameCode": "20261129/LALMEM",
+      "gameStatus": 1,
+      "gameStatusText": "4:00 pm ET",
+      "gameDateTimeEst": "2026-11-29T16:00:00Z",
+      "gameDateTimeUTC": "2026-11-29T21:00:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "",
+      "homeTeam": {
+       "teamId": 1610612763,
+       "teamTricode": "MEM"
+      },
+      "awayTeam": {
+       "teamId": 1610612747,
+       "teamTricode": "LAL"
+      }
+     },
+     {
+      "gameId": "0022600303",
+      "gameCode": "20261129/BOSSAS",
+      "gameStatus": 1,
+      "gameStatusText": "4:00 pm ET",
+      "gameDateTimeEst": "2026-11-29T16:00:00Z",
+      "gameDateTimeUTC": "2026-11-29T21:00:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "",
+      "homeTeam": {
+       "teamId": 1610612759,
+       "teamTricode": "SAS"
+      },
+      "awayTeam": {
+       "teamId": 1610612738,
+       "teamTricode": "BOS"
+      }
+     },
+     {
+      "gameId": "0022600304",
+      "gameCode": "20261129/PHXUTA",
+      "gameStatus": 1,
+      "gameStatusText": "5:00 pm ET",
+      "gameDateTimeEst": "2026-11-29T17:00:00Z",
+      "gameDateTimeUTC": "2026-11-29T22:00:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "",
+      "homeTeam": {
+       "teamId": 1610612762,
+       "teamTricode": "UTA"
+      },
+      "awayTeam": {
+       "teamId": 1610612756,
+       "teamTricode": "PHX"
+      }
+     },
+     {
+      "gameId": "0022600305",
+      "gameCode": "20261129/MIACLE",
+      "gameStatus": 1,
+      "gameStatusText": "3:30 pm ET",
+      "gameDateTimeEst": "2026-11-29T15:30:00Z",
+      "gameDateTimeUTC": "2026-11-29T20:30:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "",
+      "homeTeam": {
+       "teamId": 1610612739,
+       "teamTricode": "CLE"
+      },
+      "awayTeam": {
+       "teamId": 1610612748,
+       "teamTricode": "MIA"
+      }
+     },
+     {
+      "gameId": "0022600306",
+      "gameCode": "20261129/ORLDET",
+      "gameStatus": 1,
+      "gameStatusText": "6:00 pm ET",
+      "gameDateTimeEst": "2026-11-29T18:00:00Z",
+      "gameDateTimeUTC": "2026-11-29T23:00:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "",
+      "homeTeam": {
+       "teamId": 1610612765,
+       "teamTricode": "DET"
+      },
+      "awayTeam": {
+       "teamId": 1610612753,
+       "teamTricode": "ORL"
+      }
+     },
+     {
+      "gameId": "0022600307",
+      "gameCode": "20261129/ATLNYK",
+      "gameStatus": 1,
+      "gameStatusText": "6:00 pm ET",
+      "gameDateTimeEst": "2026-11-29T18:00:00Z",
+      "gameDateTimeUTC": "2026-11-29T23:00:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "",
+      "homeTeam": {
+       "teamId": 1610612752,
+       "teamTricode": "NYK"
+      },
+      "awayTeam": {
+       "teamId": 1610612737,
+       "teamTricode": "ATL"
+      }
+     },
+     {
+      "gameId": "0022600308",
+      "gameCode": "20261129/DENTOR",
+      "gameStatus": 1,
+      "gameStatusText": "6:00 pm ET",
+      "gameDateTimeEst": "2026-11-29T18:00:00Z",
+      "gameDateTimeUTC": "2026-11-29T23:00:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "",
+      "homeTeam": {
+       "teamId": 1610612761,
+       "teamTricode": "TOR"
+      },
+      "awayTeam": {
+       "teamId": 1610612743,
+       "teamTricode": "DEN"
+      }
+     },
+     {
+      "gameId": "0022600309",
+      "gameCode": "20261129/NOPPOR",
+      "gameStatus": 1,
+      "gameStatusText": "6:00 pm ET",
+      "gameDateTimeEst": "2026-11-29T18:00:00Z",
+      "gameDateTimeUTC": "2026-11-29T23:00:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "",
+      "homeTeam": {
+       "teamId": 1610612757,
+       "teamTricode": "POR"
+      },
+      "awayTeam": {
+       "teamId": 1610612740,
+       "teamTricode": "NOP"
+      }
+     },
+     {
+      "gameId": "0022600310",
+      "gameCode": "20261129/LACGSW",
+      "gameStatus": 1,
+      "gameStatusText": "8:30 pm ET",
+      "gameDateTimeEst": "2026-11-29T20:30:00Z",
+      "gameDateTimeUTC": "2026-11-30T01:30:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "",
+      "homeTeam": {
+       "teamId": 1610612744,
+       "teamTricode": "GSW"
+      },
+      "awayTeam": {
+       "teamId": 1610612746,
+       "teamTricode": "LAC"
+      }
+     },
+     {
+      "gameId": "0022600311",
+      "gameCode": "20261129/MINSAC",
+      "gameStatus": 1,
+      "gameStatusText": "9:00 pm ET",
+      "gameDateTimeEst": "2026-11-29T21:00:00Z",
+      "gameDateTimeUTC": "2026-11-30T02:00:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "",
+      "homeTeam": {
+       "teamId": 1610612758,
+       "teamTricode": "SAC"
+      },
+      "awayTeam": {
+       "teamId": 1610612750,
+       "teamTricode": "MIN"
+      }
+     }
+    ]
+   },
+   {
+    "gameDate": "11/30/2026 00:00:00",
+    "games": [
+     {
+      "gameId": "0022600312",
+      "gameCode": "20261130/WASCHA",
+      "gameStatus": 1,
+      "gameStatusText": "7:00 pm ET",
+      "gameDateTimeEst": "2026-11-30T19:00:00Z",
+      "gameDateTimeUTC": "2026-12-01T00:00:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "",
+      "homeTeam": {
+       "teamId": 1610612766,
+       "teamTricode": "CHA"
+      },
+      "awayTeam": {
+       "teamId": 1610612764,
+       "teamTricode": "WAS"
+      }
+     },
+     {
+      "gameId": "0022600313",
+      "gameCode": "20261130/DENDET",
+      "gameStatus": 1,
+      "gameStatusText": "7:00 pm ET",
+      "gameDateTimeEst": "2026-11-30T19:00:00Z",
+      "gameDateTimeUTC": "2026-12-01T00:00:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "",
+      "homeTeam": {
+       "teamId": 1610612765,
+       "teamTricode": "DET"
+      },
+      "awayTeam": {
+       "teamId": 1610612743,
+       "teamTricode": "DEN"
+      }
+     },
+     {
+      "gameId": "0022600314",
+      "gameCode": "20261130/OKCBKN",
+      "gameStatus": 1,
+      "gameStatusText": "7:30 pm ET",
+      "gameDateTimeEst": "2026-11-30T19:30:00Z",
+      "gameDateTimeUTC": "2026-12-01T00:30:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "",
+      "homeTeam": {
+       "teamId": 1610612751,
+       "teamTricode": "BKN"
+      },
+      "awayTeam": {
+       "teamId": 1610612760,
+       "teamTricode": "OKC"
+      }
+     },
+     {
+      "gameId": "0022600315",
+      "gameCode": "20261130/LALHOU",
+      "gameStatus": 1,
+      "gameStatusText": "7:30 pm ET",
+      "gameDateTimeEst": "2026-11-30T19:30:00Z",
+      "gameDateTimeUTC": "2026-12-01T00:30:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "",
+      "homeTeam": {
+       "teamId": 1610612745,
+       "teamTricode": "HOU"
+      },
+      "awayTeam": {
+       "teamId": 1610612747,
+       "teamTricode": "LAL"
+      }
+     },
+     {
+      "gameId": "0022600316",
+      "gameCode": "20261130/BOSDAL",
+      "gameStatus": 1,
+      "gameStatusText": "8:00 pm ET",
+      "gameDateTimeEst": "2026-11-30T20:00:00Z",
+      "gameDateTimeUTC": "2026-12-01T01:00:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "",
+      "homeTeam": {
+       "teamId": 1610612742,
+       "teamTricode": "DAL"
+      },
+      "awayTeam": {
+       "teamId": 1610612738,
+       "teamTricode": "BOS"
+      }
+     },
+     {
+      "gameId": "0022600317",
+      "gameCode": "20261130/SASMIL",
+      "gameStatus": 1,
+      "gameStatusText": "8:00 pm ET",
+      "gameDateTimeEst": "2026-11-30T20:00:00Z",
+      "gameDateTimeUTC": "2026-12-01T01:00:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "",
+      "homeTeam": {
+       "teamId": 1610612749,
+       "teamTricode": "MIL"
+      },
+      "awayTeam": {
+       "teamId": 1610612759,
+       "teamTricode": "SAS"
+      }
+     },
+     {
+      "gameId": "0022600318",
+      "gameCode": "20261130/NOPSAC",
+      "gameStatus": 1,
+      "gameStatusText": "10:00 pm ET",
+      "gameDateTimeEst": "2026-11-30T22:00:00Z",
+      "gameDateTimeUTC": "2026-12-01T03:00:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "",
+      "homeTeam": {
+       "teamId": 1610612758,
+       "teamTricode": "SAC"
+      },
+      "awayTeam": {
+       "teamId": 1610612740,
+       "teamTricode": "NOP"
+      }
+     }
+    ]
+   },
+   {
+    "gameDate": "12/01/2026 00:00:00",
+    "games": [
+     {
+      "gameId": "0022600319",
+      "gameCode": "20261201/INDCLE",
+      "gameStatus": 1,
+      "gameStatusText": "7:00 pm ET",
+      "gameDateTimeEst": "2026-12-01T19:00:00Z",
+      "gameDateTimeUTC": "2026-12-02T00:00:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "",
+      "homeTeam": {
+       "teamId": 1610612739,
+       "teamTricode": "CLE"
+      },
+      "awayTeam": {
+       "teamId": 1610612754,
+       "teamTricode": "IND"
+      }
+     },
+     {
+      "gameId": "0022600320",
+      "gameCode": "20261201/MEMPHI",
+      "gameStatus": 1,
+      "gameStatusText": "7:00 pm ET",
+      "gameDateTimeEst": "2026-12-01T19:00:00Z",
+      "gameDateTimeUTC": "2026-12-02T00:00:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "",
+      "homeTeam": {
+       "teamId": 1610612755,
+       "teamTricode": "PHI"
+      },
+      "awayTeam": {
+       "teamId": 1610612763,
+       "teamTricode": "MEM"
+      }
+     },
+     {
+      "gameId": "0022600321",
+      "gameCode": "20261201/ATLMIA",
+      "gameStatus": 1,
+      "gameStatusText": "7:30 pm ET",
+      "gameDateTimeEst": "2026-12-01T19:30:00Z",
+      "gameDateTimeUTC": "2026-12-02T00:30:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "",
+      "homeTeam": {
+       "teamId": 1610612748,
+       "teamTricode": "MIA"
+      },
+      "awayTeam": {
+       "teamId": 1610612737,
+       "teamTricode": "ATL"
+      }
+     },
+     {
+      "gameId": "0022600322",
+      "gameCode": "20261201/NYKCHI",
+      "gameStatus": 1,
+      "gameStatusText": "8:00 pm ET",
+      "gameDateTimeEst": "2026-12-01T20:00:00Z",
+      "gameDateTimeUTC": "2026-12-02T01:00:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "",
+      "homeTeam": {
+       "teamId": 1610612741,
+       "teamTricode": "CHI"
+      },
+      "awayTeam": {
+       "teamId": 1610612752,
+       "teamTricode": "NYK"
+      }
+     },
+     {
+      "gameId": "0022600323",
+      "gameCode": "20261201/TORHOU",
+      "gameStatus": 1,
+      "gameStatusText": "8:30 pm ET",
+      "gameDateTimeEst": "2026-12-01T20:30:00Z",
+      "gameDateTimeUTC": "2026-12-02T01:30:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "",
+      "homeTeam": {
+       "teamId": 1610612745,
+       "teamTricode": "HOU"
+      },
+      "awayTeam": {
+       "teamId": 1610612761,
+       "teamTricode": "TOR"
+      }
+     },
+     {
+      "gameId": "0022600324",
+      "gameCode": "20261201/LACPHX",
+      "gameStatus": 1,
+      "gameStatusText": "9:00 pm ET",
+      "gameDateTimeEst": "2026-12-01T21:00:00Z",
+      "gameDateTimeUTC": "2026-12-02T02:00:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "",
+      "homeTeam": {
+       "teamId": 1610612756,
+       "teamTricode": "PHX"
+      },
+      "awayTeam": {
+       "teamId": 1610612746,
+       "teamTricode": "LAC"
+      }
+     },
+     {
+      "gameId": "0022600325",
+      "gameCode": "20261201/MINPOR",
+      "gameStatus": 1,
+      "gameStatusText": "11:00 pm ET",
+      "gameDateTimeEst": "2026-12-01T23:00:00Z",
+      "gameDateTimeUTC": "2026-12-02T04:00:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "",
+      "homeTeam": {
+       "teamId": 1610612757,
+       "teamTricode": "POR"
+      },
+      "awayTeam": {
+       "teamId": 1610612750,
+       "teamTricode": "MIN"
+      }
+     },
+     {
+      "gameId": "0022600326",
+      "gameCode": "20261201/UTAGSW",
+      "gameStatus": 1,
+      "gameStatusText": "10:00 pm ET",
+      "gameDateTimeEst": "2026-12-01T22:00:00Z",
+      "gameDateTimeUTC": "2026-12-02T03:00:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "",
+      "homeTeam": {
+       "teamId": 1610612744,
+       "teamTricode": "GSW"
+      },
+      "awayTeam": {
+       "teamId": 1610612762,
+       "teamTricode": "UTA"
+      }
+     }
+    ]
+   },
+   {
+    "gameDate": "12/02/2026 00:00:00",
+    "games": [
+     {
+      "gameId": "0022600327",
+      "gameCode": "20261202/MEMDET",
+      "gameStatus": 1,
+      "gameStatusText": "PPD",
+      "gameDateTimeEst": "2026-12-02T19:00:00Z",
+      "gameDateTimeUTC": "2026-12-03T00:00:00Z",
+      "postponedStatus": "P",
+      "gameLabel": "",
+      "homeTeam": {
+       "teamId": 1610612765,
+       "teamTricode": "DET"
+      },
+      "awayTeam": {
+       "teamId": 1610612763,
+       "teamTricode": "MEM"
+      }
+     },
+     {
+      "gameId": "0022600328",
+      "gameCode": "20261202/DENPHI",
+      "gameStatus": 1,
+      "gameStatusText": "7:00 pm ET",
+      "gameDateTimeEst": "2026-12-02T19:00:00Z",
+      "gameDateTimeUTC": "2026-12-03T00:00:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "",
+      "homeTeam": {
+       "teamId": 1610612755,
+       "teamTricode": "PHI"
+      },
+      "awayTeam": {
+       "teamId": 1610612743,
+       "teamTricode": "DEN"
+      }
+     },
+     {
+      "gameId": "0022600329",
+      "gameCode": "20261202/CHABOS",
+      "gameStatus": 1,
+      "gameStatusText": "7:30 pm ET",
+      "gameDateTimeEst": "2026-12-02T19:30:00Z",
+      "gameDateTimeUTC": "2026-12-03T00:30:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "",
+      "homeTeam": {
+       "teamId": 1610612738,
+       "teamTricode": "BOS"
+      },
+      "awayTeam": {
+       "teamId": 1610612766,
+       "teamTricode": "CHA"
+      }
+     },
+     {
+      "gameId": "0022600330",
+      "gameCode": "20261202/ORLDAL",
+      "gameStatus": 1,
+      "gameStatusText": "8:00 pm ET",
+      "gameDateTimeEst": "2026-12-02T20:00:00Z",
+      "gameDateTimeUTC": "2026-12-03T01:00:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "",
+      "homeTeam": {
+       "teamId": 1610612742,
+       "teamTricode": "DAL"
+      },
+      "awayTeam": {
+       "teamId": 1610612753,
+       "teamTricode": "ORL"
+      }
+     },
+     {
+      "gameId": "0022600331",
+      "gameCode": "20261202/NYKMIL",
+      "gameStatus": 1,
+      "gameStatusText": "8:00 pm ET",
+      "gameDateTimeEst": "2026-12-02T20:00:00Z",
+      "gameDateTimeUTC": "2026-12-03T01:00:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "",
+      "homeTeam": {
+       "teamId": 1610612749,
+       "teamTricode": "MIL"
+      },
+      "awayTeam": {
+       "teamId": 1610612752,
+       "teamTricode": "NYK"
+      }
+     },
+     {
+      "gameId": "0022600332",
+      "gameCode": "20261202/LALNOP",
+      "gameStatus": 1,
+      "gameStatusText": "8:00 pm ET",
+      "gameDateTimeEst": "2026-12-02T20:00:00Z",
+      "gameDateTimeUTC": "2026-12-03T01:00:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "",
+      "homeTeam": {
+       "teamId": 1610612740,
+       "teamTricode": "NOP"
+      },
+      "awayTeam": {
+       "teamId": 1610612747,
+       "teamTricode": "LAL"
+      }
+     },
+     {
+      "gameId": "0022600333",
+      "gameCode": "20261202/BKNOKC",
+      "gameStatus": 1,
+      "gameStatusText": "8:00 pm ET",
+      "gameDateTimeEst": "2026-12-02T20:00:00Z",
+      "gameDateTimeUTC": "2026-12-03T01:00:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "",
+      "homeTeam": {
+       "teamId": 1610612760,
+       "teamTricode": "OKC"
+      },
+      "awayTeam": {
+       "teamId": 1610612751,
+       "teamTricode": "BKN"
+      }
+     },
+     {
+      "gameId": "0022600334",
+      "gameCode": "20261202/SACPHX",
+      "gameStatus": 1,
+      "gameStatusText": "9:00 pm ET",
+      "gameDateTimeEst": "2026-12-02T21:00:00Z",
+      "gameDateTimeUTC": "2026-12-03T02:00:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "",
+      "homeTeam": {
+       "teamId": 1610612756,
+       "teamTricode": "PHX"
+      },
+      "awayTeam": {
+       "teamId": 1610612758,
+       "teamTricode": "SAC"
+      }
+     },
+     {
+      "gameId": "0022600335",
+      "gameCode": "20261202/MINLAC",
+      "gameStatus": 1,
+      "gameStatusText": "10:30 pm ET",
+      "gameDateTimeEst": "2026-12-02T22:30:00Z",
+      "gameDateTimeUTC": "2026-12-03T03:30:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "",
+      "homeTeam": {
+       "teamId": 1610612746,
+       "teamTricode": "LAC"
+      },
+      "awayTeam": {
+       "teamId": 1610612750,
+       "teamTricode": "MIN"
+      }
+     },
+     {
+      "gameId": "0022600336",
+      "gameCode": "20261202/INDATL",
+      "gameStatus": 1,
+      "gameStatusText": "8:00 pm ET",
+      "gameDateTimeEst": "2026-12-02T20:00:00Z",
+      "gameDateTimeUTC": "2026-12-03T01:00:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "",
+      "homeTeam": {
+       "teamId": 1610612737,
+       "teamTricode": "ATL"
+      },
+      "awayTeam": {
+       "teamId": 1610612754,
+       "teamTricode": "IND"
+      }
+     },
+     {
+      "gameId": "0022600339",
+      "gameCode": "20261202/TORSAS",
+      "gameStatus": 1,
+      "gameStatusText": "8:00 pm ET",
+      "gameDateTimeEst": "2026-12-02T20:00:00Z",
+      "gameDateTimeUTC": "2026-12-03T01:00:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "",
+      "homeTeam": {
+       "teamId": 1610612759,
+       "teamTricode": "SAS"
+      },
+      "awayTeam": {
+       "teamId": 1610612761,
+       "teamTricode": "TOR"
+      }
+     }
+    ]
+   },
+   {
+    "gameDate": "12/03/2026 00:00:00",
+    "games": [
+     {
+      "gameId": "0022600337",
+      "gameCode": "20261203/WASMIA",
+      "gameStatus": 1,
+      "gameStatusText": "7:30 pm ET",
+      "gameDateTimeEst": "2026-12-03T19:30:00Z",
+      "gameDateTimeUTC": "2026-12-04T00:30:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "",
+      "homeTeam": {
+       "teamId": 1610612748,
+       "teamTricode": "MIA"
+      },
+      "awayTeam": {
+       "teamId": 1610612764,
+       "teamTricode": "WAS"
+      }
+     },
+     {
+      "gameId": "0022600338",
+      "gameCode": "20261203/CLECHI",
+      "gameStatus": 1,
+      "gameStatusText": "8:00 pm ET",
+      "gameDateTimeEst": "2026-12-03T20:00:00Z",
+      "gameDateTimeUTC": "2026-12-04T01:00:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "",
+      "homeTeam": {
+       "teamId": 1610612741,
+       "teamTricode": "CHI"
+      },
+      "awayTeam": {
+       "teamId": 1610612739,
+       "teamTricode": "CLE"
+      }
+     },
+     {
+      "gameId": "0022600340",
+      "gameCode": "20261203/UTAPOR",
+      "gameStatus": 1,
+      "gameStatusText": "10:00 pm ET",
+      "gameDateTimeEst": "2026-12-03T22:00:00Z",
+      "gameDateTimeUTC": "2026-12-04T03:00:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "",
+      "homeTeam": {
+       "teamId": 1610612757,
+       "teamTricode": "POR"
+      },
+      "awayTeam": {
+       "teamId": 1610612762,
+       "teamTricode": "UTA"
+      }
+     }
+    ]
+   },
+   {
+    "gameDate": "12/08/2026 00:00:00",
+    "games": [
+     {
+      "gameId": "0022601229",
+      "gameCode": "",
+      "gameStatus": 1,
+      "gameStatusText": "TBD",
+      "gameDateTimeEst": "2026-12-08T00:00:00Z",
+      "gameDateTimeUTC": "2026-12-08T05:00:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "Emirates NBA Cup",
+      "homeTeam": {
+       "teamId": 0,
+       "teamTricode": null
+      },
+      "awayTeam": {
+       "teamId": 0,
+       "teamTricode": null
+      }
+     }
+    ]
+   },
+   {
+    "gameDate": "12/12/2026 00:00:00",
+    "games": [
+     {
+      "gameId": "0062600001",
+      "gameCode": "",
+      "gameStatus": 1,
+      "gameStatusText": "8:00 pm ET",
+      "gameDateTimeEst": "2026-12-11T20:00:00Z",
+      "gameDateTimeUTC": "2026-12-12T01:00:00Z",
+      "postponedStatus": "N",
+      "gameLabel": "Emirates NBA Cup",
+      "homeTeam": {
+       "teamId": 0,
+       "teamTricode": null
+      },
+      "awayTeam": {
+       "teamId": 0,
+       "teamTricode": null
+      }
+     }
+    ]
+   }
+  ]
+ }
+}

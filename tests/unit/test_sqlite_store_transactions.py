@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from nba_bot.domain import PostKind, PostStatus, Team
-from nba_bot.storage.base import PostRecord
+from nba_bot.storage.base import PostRecord, StoreError
 from nba_bot.storage.sqlite_store import SqliteStore
 
 T = datetime(2026, 11, 27, 23, 35, tzinfo=UTC)
@@ -50,8 +50,10 @@ def test_claim_post_commit_failure_rolls_back(
     locked: tuple[SqliteStore, sqlite3.Connection],
 ) -> None:
     store, _ = locked
-    with pytest.raises(sqlite3.OperationalError):
+    with pytest.raises(StoreError) as ei:
         store.claim_post(_post())
+    assert isinstance(ei.value.__cause__, sqlite3.OperationalError)
+    assert str(ei.value).startswith("claim_post: ")
     assert store._conn.in_transaction is False
     assert store.get_post("k1") is None
 
@@ -60,7 +62,7 @@ def test_upsert_teams_commit_failure_rolls_back(
     locked: tuple[SqliteStore, sqlite3.Connection],
 ) -> None:
     store, _ = locked
-    with pytest.raises(sqlite3.OperationalError):
+    with pytest.raises(StoreError):
         store.upsert_teams([Team(1, "AAA", "A")])
     assert store._conn.in_transaction is False
     assert store.get_team(1) is None
@@ -70,7 +72,7 @@ def test_claim_post_succeeds_after_lock_released(
     locked: tuple[SqliteStore, sqlite3.Connection], tmp_path: Path
 ) -> None:
     store, other = locked
-    with pytest.raises(sqlite3.OperationalError):
+    with pytest.raises(StoreError):
         store.claim_post(_post())
     other.execute("ROLLBACK")
     assert store.claim_post(_post()) is True
@@ -84,7 +86,7 @@ def test_claim_post_succeeds_after_lock_released(
 def test_body_failure_still_rolls_back(tmp_path: Path) -> None:
     store = SqliteStore(tmp_path / "s.sqlite3")
     try:
-        with pytest.raises(sqlite3.IntegrityError):
+        with pytest.raises(StoreError):
             store.upsert_teams([Team(1, "AAA", "A"), Team(2, None, "B")])  # type: ignore[arg-type]
         assert store._conn.in_transaction is False
         assert store.get_team(1) is None

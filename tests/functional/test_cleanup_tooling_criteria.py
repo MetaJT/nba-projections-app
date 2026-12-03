@@ -161,15 +161,24 @@ def test_c3_nba_bot_never_imports_yaml() -> None:
 # Criterion 4
 def test_c4_ci_test_file_uses_safe_load_and_has_no_hand_parser() -> None:
     path = FUNCTIONAL / "test_ci_workflow_criteria.py"
-    assert _calls_safe_load(path)
+    assert not _calls_safe_load(path)  # parsing lives in tests/conftest.py
+    assert _calls_safe_load(ROOT / "tests" / "conftest.py")
     assert not {"_KEY", "_scalar", "_lines", "_parse"} & _defined_names(path)
     assert "test_parser_reads_steps_as_list_of_mappings" not in _defined_names(path)
 
 
 # Criterion 5
-def test_c5_ship_test_file_uses_safe_load_and_has_no_hand_parser() -> None:
+def test_c5_ship_test_file_uses_conftest_helpers_and_has_no_hand_parser() -> None:
     path = FUNCTIONAL / "test_ship_workflow_criteria.py"
-    assert _calls_safe_load(path)
+    assert not _calls_safe_load(path)  # parsing lives in tests/conftest.py (D15 ticket 08)
+    assert _calls_safe_load(ROOT / "tests" / "conftest.py")
+    imported = {
+        alias.name
+        for n in ast.walk(_tree(path))
+        if isinstance(n, ast.ImportFrom) and n.module == "conftest"
+        for alias in n.names
+    }
+    assert {"load_workflow", "workflow_triggers"} <= imported
     assert not {"_top_level_keys", "_top_block"} & _defined_names(path)
 
 
@@ -240,7 +249,7 @@ def test_c7_ci_file_passes_unmodified(tmp_path: Path) -> None:
 
 # Criterion 8
 def test_c8_ship_criterion_1_fails_with_requested_type(tmp_path: Path) -> None:
-    broken = _copy(".github/workflows/ship.yml", tmp_path / "ship.yml", "completed", "requested")
+    broken = _copy(".github/workflows/ship.yml", tmp_path / "ship.yml", "[created]", "[requested]")
     result = _run_pytest(
         tmp_path,
         "tests/functional/test_ship_workflow_criteria.py",
@@ -248,7 +257,7 @@ def test_c8_ship_criterion_1_fails_with_requested_type(tmp_path: Path) -> None:
         "test_c1_",
     )
     assert result.returncode != 0, result.stdout
-    assert "test_c1_on_block_is_only_workflow_run_ci_completed" in result.stdout
+    assert "test_c1_trigger_is_only_issue_comment_created" in result.stdout
 
 
 def test_c8_ship_file_passes_unmodified(tmp_path: Path) -> None:

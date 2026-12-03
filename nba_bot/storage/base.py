@@ -19,7 +19,11 @@ from nba_bot.domain import (
 )
 
 
-class StoreConflictError(Exception):
+class StoreError(Exception):
+    """A store operation failed; the sqlite3 error, if any, is the `__cause__`."""
+
+
+class StoreConflictError(StoreError):
     """A write would break a stored invariant; raised before anything is changed."""
 
 

@@ -29,6 +29,7 @@ from nba_bot.storage.base import (
     Store,
     StoreConflictError,
     StoredProjection,
+    StoreError,
 )
 from nba_bot.storage.migrations import MIGRATIONS
 from nba_bot.storage.sqlite_store import SqliteStore
@@ -521,11 +522,11 @@ def test_design_3_1_naive_datetimes_rejected_and_nothing_written(
 
 def test_design_4_4_failed_save_projection_leaves_no_row(store: SqliteStore, db: Path) -> None:
     bad: Any = dataclasses.replace(P, stats=StatLine(None, 1.0, 1.0))  # type: ignore[arg-type]
-    with pytest.raises((sqlite3.Error, StoreConflictError, TypeError, ValueError, AttributeError)):
+    with pytest.raises((StoreError, TypeError, ValueError, AttributeError)):
         store.save_projection(bad, AT)
     assert _query(db, "SELECT count(*) FROM projections") == [(0,)]
     unserialisable: Any = dataclasses.replace(P, details={"x": object()})  # type: ignore[dict-item]
-    with pytest.raises((sqlite3.Error, StoreConflictError, TypeError, ValueError, AttributeError)):
+    with pytest.raises((StoreError, TypeError, ValueError, AttributeError)):
         store.save_projection(unserialisable, AT)
     assert _query(db, "SELECT count(*) FROM projections") == [(0,)]
     pid = store.save_projection(P, AT)  # still usable, ids not corrupted
@@ -536,13 +537,13 @@ def test_design_4_4_failed_record_status_and_result_leave_no_row(
     store: SqliteStore, db: Path
 ) -> None:
     bad_status: Any = PlayerStatus(1, StatusLevel.OUT, None, None, AT)  # type: ignore[arg-type]
-    with pytest.raises((sqlite3.Error, StoreConflictError, TypeError, ValueError, AttributeError)):
+    with pytest.raises((StoreError, TypeError, ValueError, AttributeError)):
         store.record_status(GID, bad_status)
     assert _query(db, "SELECT count(*) FROM player_status_snapshots") == [(0,)]
 
     pid = store.save_projection(P, AT)
     bad_result: Any = dataclasses.replace(_result(pid), evaluated_at=None)  # type: ignore[arg-type]
-    with pytest.raises((sqlite3.Error, StoreConflictError, TypeError, ValueError, AttributeError)):
+    with pytest.raises((StoreError, TypeError, ValueError, AttributeError)):
         store.save_result(bad_result)
     assert _query(db, "SELECT count(*) FROM projection_results") == [(0,)]
     store.save_result(_result(pid))

@@ -12,3 +12,17 @@ ruff format --check .
 mypy
 pytest
 ```
+
+## Probe
+
+`probe` calls every data provider against the real sources and prints one line per
+provider (row count and field names). It never opens the store.
+
+```
+python -m nba_bot probe --save-dir <dir>
+```
+
+`--save-dir` also writes each raw response as JSON under `<dir>`. To check the sources from
+GitHub's runners, use the Probe workflow: open the Actions tab and choose Run workflow.
+GitHub runs `workflow_dispatch` workflows only from the default branch, so this works once
+`probe.yml` is on `main`.

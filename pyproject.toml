@@ -24,8 +24,8 @@ dev = [
     "types-PyYAML==6.0.12.20261122",
 ]
 
-[tool.setuptools]
-packages = ["nba_bot", "nba_bot.storage"]
+[tool.setuptools.packages.find]
+include = ["nba_bot*"]
 
 [tool.setuptools.dynamic]
 version = { attr = "nba_bot.__version__" }

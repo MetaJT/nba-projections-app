@@ -1,7 +1,8 @@
 """Validator tests for ticket core/11, one or more per acceptance criterion.
 
-ship.yml is parsed with yaml.safe_load; its merge-step script is executed with bash against a
-stub `gh`. The launcher is also run as a real subprocess. Docs are read as text.
+ship.yml and the docs are read through the shared helpers in conftest (D15: the /approved
+comment). The launcher is also run as a real subprocess. The step-behaviour tests for ship.yml
+live in test_ship_workflow_criteria.py and test_ship_attacker_criteria.py.
 """
 
 import os
@@ -14,7 +15,7 @@ from types import ModuleType
 from typing import Any
 
 import pytest
-import yaml
+from conftest import load_workflow, markdown_section
 
 ROOT = Path(__file__).resolve().parents[2]
 LAUNCHER = ROOT / "telemetry" / "run_claude.py"
@@ -29,36 +30,34 @@ def _collapse(text: str) -> str:
 
 
 def _job() -> dict[str, Any]:
-    job: dict[str, Any] = yaml.safe_load(SHIP.read_text())["jobs"]["ship"]
+    jobs = load_workflow(SHIP)["jobs"]
+    assert len(jobs) == 1
+    job: dict[str, Any] = next(iter(jobs.values()))
     return job
 
 
-def _step() -> dict[str, Any]:
-    steps = _job()["steps"]
-    assert len(steps) == 1
-    step: dict[str, Any] = steps[0]
-    return step
-
-
 def _script() -> str:
-    script: str = _step()["run"]
+    runs = [s["run"] for s in _job()["steps"] if "run" in s]
+    assert len(runs) == 1
+    script: str = runs[0]
     return script
 
 
 def _deploy_flow() -> str:
-    text = SETTINGS_DOC.read_text()
-    return text[text.index("## Deploy flow") :]
+    return markdown_section(SETTINGS_DOC.read_text(), "Deploy flow")
 
 
 def _step_text(n: int) -> str:
     lines = _deploy_flow().splitlines()
     start = next(i for i, ln in enumerate(lines) if ln.startswith(f"{n}. "))
-    end = next((i for i, ln in enumerate(lines) if i > start and re.match(r"\d+\. ", ln)), None)
-    if end is None:
-        end = next(
-            (i for i, ln in enumerate(lines) if i > start and ln.startswith(("Feature", "- "))),
-            len(lines),
-        )
+    end = next(
+        (
+            i
+            for i, ln in enumerate(lines)
+            if i > start and (re.match(r"\d+\. ", ln) or ln.startswith(("Feature", "- ")))
+        ),
+        len(lines),
+    )
     return _collapse("\n".join(lines[start:end]))
 
 
@@ -211,154 +210,50 @@ def test_c8_telemetry_doc_names_stripped_vars_and_126() -> None:
     assert re.search(r"126 means `claude` was found but could not be run", text)
 
 
-# ---- Criteria 9, 10, 13: ship.yml structure ----
+# ---- Criteria 9, 10, 13: ship.yml guard comments (D15 guards 1 to 7) ----
 
 
-def test_c9_job_if_is_four_anded_conditions_with_guard_comments() -> None:
-    cond = _collapse(str(_job()["if"]))
-    parts = [p.strip() for p in cond.split("&&")]
-    assert len(parts) == 4
-    assert "||" not in cond
-    assert parts[0] == "github.event.workflow_run.conclusion == 'success'"
-    assert parts[1] == "github.event.workflow_run.event == 'pull_request'"
-    assert parts[2] == "startsWith(github.event.workflow_run.head_branch, 'feature/')"
-    assert parts[3] == "github.event.workflow_run.head_repository.full_name == github.repository"
+def _guard_lines() -> list[tuple[int, int]]:
     raw = SHIP.read_text().splitlines()
-    if_line = next(i for i, ln in enumerate(raw) if ln.strip().startswith("if:"))
-    above = [ln for ln in raw[:if_line] if re.match(r"\s*# Guard \d+:", ln)]
-    assert [re.match(r"\s*# Guard (\d+):", ln).group(1) for ln in above] == [  # type: ignore[union-attr]
-        "1",
-        "2",
-        "3",
-        "4",
-    ]
-
-
-def test_c10_step_env_and_guard_comments_before_single_merge() -> None:
-    env = _step()["env"]
-    assert env["HEAD_SHA"] == "${{ github.event.workflow_run.head_sha }}"
-    pr_vars = [
-        k
-        for k, v in env.items()
-        if v == "${{ github.event.workflow_run.pull_requests[0].head.sha }}"
-    ]
-    assert len(pr_vars) == 1
-    script = _script()
-    pos = [script.index(f"# Guard {n}:") for n in (5, 6, 7)]
-    assert pos == sorted(pos)
-    assert script.count("gh pr merge") == 1
-    assert max(pos) < script.index("gh pr merge")
-
-
-def test_c13_guard_comments_numbered_and_adjacent_to_checks() -> None:
-    raw = SHIP.read_text().splitlines()
-    guards = [
+    return [
         (i, int(m.group(1)))
         for i, ln in enumerate(raw)
         if (m := re.match(r"\s*# Guard (\d+):", ln))
     ]
-    assert [n for _, n in guards] == [1, 2, 3, 4, 5, 6, 7]
-
-    def nearest_above(needle: str) -> int:
-        idx = next(
-            i for i, ln in enumerate(raw) if needle in ln and not ln.lstrip().startswith("#")
-        )
-        return max(n for i, n in guards if i < idx)
-
-    assert nearest_above('if [ "$base" != "main" ]; then') == 6
-    assert nearest_above('gh pr view "$PR_NUMBER" --json labels') == 7
-    head_cmp = next(ln for ln in raw if "HEAD_SHA" in ln and "if [" in ln and "PR_NUMBER" not in ln)
-    assert nearest_above(head_cmp.strip()) == 5
-    assert not [ln for ln in raw if "Guard 5" in ln and "label" in ln]
 
 
-# ---- Criterion 11: execute the step script against a stub gh ----
-
-STUB_GH = """#!/bin/bash
-echo "$*" >> "$GH_LOG"
-if [[ "$*" == *baseRefName* ]]; then echo "$STUB_BASE"; exit 0; fi
-if [[ "$*" == *labels* ]]; then
-  if [ -n "$STUB_LABELS" ]; then echo "$STUB_LABELS"; fi
-  exit 0
-fi
-exit 0
-"""
+def _nearest_guard_above(needle: str) -> int:
+    raw = SHIP.read_text().splitlines()
+    idx = next(i for i, ln in enumerate(raw) if needle in ln and not ln.lstrip().startswith("#"))
+    return max(n for i, n in _guard_lines() if i < idx)
 
 
-def _run_script(
-    tmp_path: Path,
-    *,
-    pr_number: str = "7",
-    head: str = "abc",
-    pr_head: str = "abc",
-    base: str = "main",
-    labels: str = "ship",
-) -> tuple[subprocess.CompletedProcess[str], list[str]]:
-    stubdir = tmp_path / "bin"
-    stubdir.mkdir()
-    gh = stubdir / "gh"
-    gh.write_text(STUB_GH)
-    gh.chmod(0o755)
-    log = tmp_path / "gh.log"
-    log.write_text("")
-    env_map = _step()["env"]
-    pr_var = next(
-        k
-        for k, v in env_map.items()
-        if v == "${{ github.event.workflow_run.pull_requests[0].head.sha }}"
-    )
-    env = {
-        "PATH": f"{stubdir}:/usr/bin:/bin",
-        "GH_LOG": str(log),
-        "STUB_BASE": base,
-        "STUB_LABELS": labels,
-        "PR_NUMBER": pr_number,
-        "HEAD_SHA": head,
-        pr_var: pr_head,
-    }
-    result = subprocess.run(
-        ["bash", "-c", _script()], env=env, capture_output=True, text=True, timeout=30
-    )
-    return result, log.read_text().splitlines()
+def test_c9_guards_1_to_3_sit_above_the_job_if() -> None:
+    raw = SHIP.read_text().splitlines()
+    if_line = next(i for i, ln in enumerate(raw) if ln.strip().startswith("if:"))
+    above = [n for i, n in _guard_lines() if i < if_line]
+    assert above == [1, 2, 3]
+    assert len(_job()["if"].split("&&")) == 3
+    assert "||" not in _job()["if"]
 
 
-def test_c11_head_sha_differs_no_merge(tmp_path: Path) -> None:
-    result, calls = _run_script(tmp_path, pr_head="def")
-    assert result.returncode == 0
-    assert len(result.stdout.splitlines()) == 1
-    assert not [c for c in calls if c.startswith("pr merge")]
+def test_c10_guards_4_to_7_in_order_before_the_single_merge() -> None:
+    script = _script()
+    pos = [script.index(f"# Guard {n}:") for n in (4, 5, 6, 7)]
+    assert pos == sorted(pos)
+    assert script.count("gh pr merge") == 1
+    assert max(pos) < script.index("gh pr merge")
+    env = next(s for s in _job()["steps"] if "run" in s)["env"]
+    assert "HEAD_SHA" not in env  # the head sha is read from the API, never from the event
 
 
-def test_c11_all_guards_pass_merges_once(tmp_path: Path) -> None:
-    result, calls = _run_script(tmp_path)
-    assert result.returncode == 0, result.stderr
-    assert [c for c in calls if c.startswith("pr merge")] == [
-        "pr merge 7 --merge --match-head-commit abc"
-    ]
-
-
-def test_c11_base_not_main_no_merge(tmp_path: Path) -> None:
-    result, calls = _run_script(tmp_path, base="feature/x")
-    assert result.returncode == 0
-    assert not [c for c in calls if c.startswith("pr merge")]
-
-
-def test_c11_no_ship_label_no_merge(tmp_path: Path) -> None:
-    result, calls = _run_script(tmp_path, labels="")
-    assert result.returncode == 0
-    assert not [c for c in calls if c.startswith("pr merge")]
-
-
-def test_c11_other_label_only_no_merge(tmp_path: Path) -> None:
-    result, calls = _run_script(tmp_path, labels="shipped\nbug")
-    assert result.returncode == 0
-    assert not [c for c in calls if c.startswith("pr merge")]
-
-
-def test_c11_empty_pr_number_no_gh_call(tmp_path: Path) -> None:
-    result, calls = _run_script(tmp_path, pr_number="")
-    assert result.returncode == 0
-    assert calls == []
+def test_c13_guard_comments_numbered_and_adjacent_to_checks() -> None:
+    assert [n for _, n in _guard_lines()] == [1, 2, 3, 4, 5, 6, 7]
+    assert _nearest_guard_above('os.environ["COMMENT_BODY"]') == 4
+    assert _nearest_guard_above('gh pr view "$PR_NUMBER"') == 5
+    assert _nearest_guard_above("[0-9a-f]{40}") == 6
+    assert _nearest_guard_above('gh api "repos/') == 7
+    assert _nearest_guard_above("gh pr merge") == 7
 
 
 # ---- Criteria 12, 14 to 17: docs ----
@@ -369,7 +264,6 @@ def test_c12_ruleset_four_rules_and_up_to_date_on() -> None:
     section = text[text.index("## 3.") : text.index("## 4.")]
     bullets = [ln for ln in section.splitlines() if ln.startswith("- ")]
     assert len(bullets) == 4
-    ci_rule = _collapse(next(b for b in bullets if "`ci`" in b))
     # include continuation lines of the bullet
     idx = section.index(next(b for b in bullets if "`ci`" in b))
     ci_rule = _collapse(section[idx : section.index("\n- ", idx)])
@@ -377,50 +271,45 @@ def test_c12_ruleset_four_rules_and_up_to_date_on() -> None:
     assert "turned on" in ci_rule
 
 
-def test_c14_deploy_flow_six_steps_and_phrases() -> None:
+def test_c14_deploy_flow_five_steps_and_phrases() -> None:
     section = _deploy_flow()
     numbered = [ln for ln in section.splitlines() if re.match(r"\d+\. ", ln)]
-    assert [int(ln.split(".")[0]) for ln in numbered] == [1, 2, 3, 4, 5, 6]
-    assert "never adds the `ship` label" in _step_text(1)
-    assert "Adding the `ship` label is his approval" in _step_text(2)
-    assert "Only Jordan adds it" in _step_text(2)
+    assert [int(ln.split(".")[0]) for ln in numbered] == [1, 2, 3, 4, 5]
+    assert "The orchestrator never comments `/approved`" in _step_text(1)
+    assert "That comment is his approval" in _step_text(2)
     flat = _collapse(section)
-    assert "and adds the `ship` label" not in flat
-    assert "Add the label when the pull request is opened" not in flat
+    assert "`ship` label" not in flat.replace("the previous `ship.yml` (the `ship` label)", "")
 
 
-def test_c15_step4_commands_in_order_and_phrases() -> None:
+def test_c15_step2_names_the_checks_and_the_reply() -> None:
+    s2 = _step_text(2)
+    assert "comments `/approved` in its conversation" in s2
+    assert "`feature/*` into `main` from this repository" in s2
+    assert "`ci` passed on the pull request's current head commit" in s2
+    assert "merges that exact commit" in s2
+    assert "`Merged <sha> into main.`" in s2
+
+
+def test_c16_steps_3_to_5_phrases() -> None:
+    assert "An `/approved` that did not merge is not remembered" in _step_text(3)
+    assert "Jordan comments `/approved` again" in _step_text(3)
     s4 = _step_text(4)
-    cmds = [
-        "gh run list --workflow CI --branch feature/<name> --event pull_request "
-        "--limit 1 --json databaseId,headSha",
-        "gh pr view <number> --json headRefOid",
-        "gh run rerun <databaseId>",
-    ]
-    positions = [s4.index(c) for c in cmds]
-    assert positions == sorted(positions)
-    assert "workflow_dispatch" in s4
-    assert "reads the label at run time" in s4
-
-
-def test_c16_steps_3_5_6_phrases() -> None:
-    assert "If CI is still running when the label is added, nothing else is needed" in _step_text(3)
+    assert "the up-to-date rule blocks the merge" in s4
+    assert "because the head is a new commit" in s4
     s5 = _step_text(5)
-    assert "the up-to-date rule blocks the merge" in s5
-    assert "updates the feature branch from `main` instead of rerunning" in s5
-    assert "remove the `ship` label" in _step_text(6)
+    assert "Editing or deleting a comment does nothing" in s5
+    assert "Review comments and review summaries do not count" in s5
 
 
 def test_c17_deploy_flow_notes_preserved_and_replaced() -> None:
     flat = _collapse(_deploy_flow())
-    assert "does not run when a label is added" in flat
-    assert "only sees the `ship` label if it is on the pull request when CI completes" in flat
-    assert "the orchestrator reruns the latest CI run as in step 4" in flat
-    assert "rerun CI on the pull request" not in flat
+    assert "No CI rerun is ever needed for approval" in flat
     assert "does not trigger other workflows" in flat
     assert "no `push` event on `main`" in flat
     assert "Feature 1 is the exception" in flat
     assert "by hand" in flat
+    assert "does not run when a label is added" not in flat
+    assert "reruns the latest CI run" not in flat
 
 
 # ---- Criterion 18: gitignore ----

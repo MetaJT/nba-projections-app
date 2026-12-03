@@ -4,6 +4,10 @@
 **Design:** docs/design/nba-projection-bot.md, section 8 feature 2 (with sections 2.2, 2.4,
 2.6, 3, 4.1, 4.2, 4.4, 4.10, 4.11, D11 in 7.2, and revisions R1 to R14 in 7.5)
 
+**Merged into `main`:** via PR #19 (merge commit 872f34a) on 2026-11-29, merged by hand by
+Jordan from the GitHub page after he added the `ship` label. `ship.yml` saw the label only
+after CI had finished, so it did not merge; its merge path has still never run live.
+
 Tickets are built one at a time in this order. Each ticket is one pull request from its own
 branch, cut from `feature/core`, back into `feature/core`.
 
@@ -111,4 +115,4 @@ with a traceback. Should rule 1 also wrap `UnicodeDecodeError` (as `invalid TOML
 | During ticket 02 review | Run `otelcol-contrib validate --config telemetry/otel-collector.yaml` from the repository root (criterion 11), or have the orchestrator run it for you |
 | After ticket 02 merges | Restart the local collector so file rotation takes effect |
 | Before the builder starts ticket 12 | Sign off on ticket 12 |
-| Before feature 2 merges to `main` | Review the `feature/core` pull request and add the `ship` label as your approval (D14); the orchestrator never adds it. If CI had already finished, tell the orchestrator, who reruns the latest CI run with `gh run rerun`. With "require branches to be up to date" on, the `feature/core` pull request must be up to date with `main` before `ship.yml` can merge it |
+| Before feature 2 merges to `main` (done 2026-11-29: merged by hand via PR #19) | Review the `feature/core` pull request and add the `ship` label as your approval (D14); the orchestrator never adds it. If CI had already finished, tell the orchestrator, who reruns the latest CI run with `gh run rerun`. With "require branches to be up to date" on, the `feature/core` pull request must be up to date with `main` before `ship.yml` can merge it |

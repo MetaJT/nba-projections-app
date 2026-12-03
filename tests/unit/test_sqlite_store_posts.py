@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from nba_bot.domain import GameStatus, PostKind, PostStatus, ScheduledGame
-from nba_bot.storage.base import PostRecord, Store, StoreConflictError
+from nba_bot.storage.base import PostRecord, Store, StoreConflictError, StoreError
 from nba_bot.storage.migrations import MIGRATIONS
 from nba_bot.storage.sqlite_store import SqliteStore
 
@@ -158,7 +158,7 @@ def test_claim_does_not_check_kind_fields() -> None:
 def test_failed_claim_write_leaves_nothing() -> None:
     store = SqliteStore(":memory:")
     # A None content violates NOT NULL; the call must roll back and leave no row.
-    with pytest.raises(sqlite3.IntegrityError):
+    with pytest.raises(StoreError):
         store.claim_post(pre("k", content=None))
     assert _count(store) == 0
     assert not store._conn.in_transaction
