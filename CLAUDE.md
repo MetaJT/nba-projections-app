@@ -38,11 +38,14 @@ Order for a new project or feature:
    b. validator writes and runs its tests on the same branch.
    c. Wait for the CI gates to pass on the pull request.
    d. reviewer reviews the code and the tests.
-   e. STOP for Jordan's approval. Merge the pull request only after he approves.
+   e. Merge the pull request into the feature branch. Jordan does not approve each
+      ticket: a ticket that passes steps a to d is approved to merge.
    f. Add the ticket's entry to docs/factory/log.md and mark it merged in the
       feature's ticket README.
 4. After the last ticket merges, validator runs the end-to-end tests on the whole
-   feature branch. On a pass, the feature branch merges into main.
+   feature branch. On a pass, open the pull request from the feature branch into main
+   and follow the deploy flow in docs/ops/github-settings.md. STOP for Jordan's approval.
+   Only his approval merges a feature into main, and you never give it for him.
 
 The first feature is the project scaffold plus the CI gates. Until the gates are merged,
 step 3c does not apply, and the reviewer and Jordan are the only checks.
@@ -65,4 +68,5 @@ telemetry records can be matched to the worker that produced them.
 Log entry for each ticket: ticket and feature, passed first time (yes or no), number of
 rounds, escalated (yes or no), and where Jordan stepped in.
 
-Never skip a STOP, never merge without Jordan's approval, and never push to main directly.
+Never skip a STOP, never merge into main without Jordan's approval, and never push to main
+directly.
