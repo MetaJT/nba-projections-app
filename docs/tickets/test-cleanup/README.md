@@ -40,7 +40,17 @@ The order is by area, not by code dependency: no two tickets touch the same file
 goes first so that the fixture notes are in place before any later ticket's fail checks load
 those fixtures.
 
-## Validator-only tickets (03 and 06): needs the orchestrator's and Jordan's call
+**Signed off by Jordan on 2026-12-02** (all six tickets; no design step for this cleanup
+feature).
+
+## Validator-only tickets (03 and 06)
+
+**Decided by Jordan, 2026-12-02:** the builder cuts the ticket branch from
+`feature/test-cleanup`, the validator commits its test changes to that branch, and the
+builder then opens the pull request into `feature/test-cleanup`. The rest of the line
+(CI, reviewer, merge) runs as usual.
+
+Original note from the TPM:
 
 Tickets 03 and 06 change only validator-owned files, so the builder has nothing to write.
 CLAUDE.md step 3a has the builder open the pull request. The TPM does not decide how the line
