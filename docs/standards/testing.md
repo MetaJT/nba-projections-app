@@ -29,4 +29,4 @@ The goal is to run this like a production system. The layers are added in phases
 | 1 | First build | Unit, integration, functional, and end-to-end tests on every pull request, using saved sample data, with the 80% coverage gate |
 | 2 | Once the bot can post | **Staging:** a test Discord channel where every change posts first. **Smoke tests:** a quick check after each deploy that the bot can still fetch data and post. **Monitoring:** an alert to Jordan when a scheduled run fails |
 | 3 | Hardening | **Contract tests:** a scheduled job that calls the real NBA API and checks the data still has the expected shape. **Failure tests:** simulate the API being down, rate limits, and duplicate posts |
-| 4 | When the model starts changing | **Backtesting:** rerun the model on past games and fail the change if accuracy gets worse |
+| 4 | Right after the first pregame posts, alongside launch | **Backtesting:** rerun the model on past games, tune the projection spec's starting values, and fail a model change if accuracy gets worse |
