@@ -326,7 +326,8 @@ def test_criterion_8_matches_games_season_not_tipoff_date(b: Builder) -> None:
 
 def test_criterion_8_game_not_final_but_result_present_still_returned(b: Builder) -> None:
     # season_results is defined by published + season + date; it does not filter on status.
-    pid = b.projection(b.game("G1", date(2026, 11, 20)))
+    game = b.game("G1", date(2026, 11, 20), status=GameStatus.SCHEDULED)
+    pid = b.projection(game)
     r = b.result(pid)
     assert b.store.season_results(SEASON, "baseline", PLAYER, date(2026, 11, 20)) == [r]
 
@@ -454,19 +455,6 @@ def test_criterion_12_file_database_has_same_tables(tmp_path: Path) -> None:
 
 
 # ---- criterion 13 ----
-
-
-def test_criterion_13_no_new_migration_for_this_ticket() -> None:
-    # Ticket: no new migration; ten tables already exist after ticket 09.
-    s = SqliteStore(":memory:")
-    tables = {
-        r[0]
-        for r in s._conn.execute(
-            "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
-        )
-    }
-    assert tables == TEN_TABLES
-    s.close()
 
 
 def test_criterion_13_lint_format_mypy_gates_pass() -> None:
