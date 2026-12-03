@@ -1,7 +1,7 @@
 # 01: Label the hand-edited values in the saved sample data
 
 **Feature:** test-cleanup
-**Status:** todo
+**Status:** merged (PR #30)
 
 > **Cleanup ticket** for docs/standards/testing.md "Saved sample data" (approved by Jordan
 > 2026-12-02), cut from these docs/factory/warnings.md rows: data-providers/03 hand-edited
