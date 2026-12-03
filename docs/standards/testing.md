@@ -11,6 +11,22 @@
 - Every acceptance criterion maps to at least one test.
 - Test coverage must be at least 80%. CI fails the pull request below that.
 
+### Every test must be able to fail
+
+A test that cannot fail gives false confidence, and the reviewer blocks it.
+
+- Whoever writes a test confirms it fails when the behavior it checks is broken. Break the behavior, or feed the test a wrong value, see the test go red, then restore it. The validator reports this for each acceptance criterion.
+- A test does not skip in CI. If it needs something CI does not have, it is rewritten or the need is added to CI.
+- An assertion must be able to be false. No `or True`, no early return before the assertion, and no branch that never runs.
+- A test's name says what it checks, and the test checks exactly that.
+- Compare exact values and exact types where they are known. A substring match is used only when the exact value cannot be known.
+
+### Saved sample data
+
+- Sample data is captured from the live source wherever the live source can produce the case.
+- A value that was edited by hand, because the case could not be captured, is labeled in the fixture's notes with what was changed and why.
+- Each hand-edited value is confirmed against the live source, for example with the probe command, before the feature that depends on it ships. Until then it is listed in `docs/factory/warnings.md`.
+
 ## CI gates
 
 Every pull request must pass all of these before the reviewer looks at it:
