@@ -10,6 +10,7 @@ import ast
 import copy
 import json
 import logging
+import re
 import subprocess
 import sys
 import tomllib
@@ -136,19 +137,30 @@ def test_c1_fixture_has_the_shape_the_ticket_reads() -> None:
 
 
 def test_fixtures_hold_no_ids_links_or_personal_data() -> None:
-    """Ticket scope item 7: only public names and injury notes."""
+    """Ticket scope item 7: only public names and injury notes. The top level is exactly
+    status, injuries and a meta object holding one note string (test-cleanup/01). The note
+    may name the public source endpoint and nothing else link-like."""
     allowed_entry = {"status", "date", "athlete", "details"}
     allowed_details = {"type", "location", "detail", "side", "returnDate"}
     for fname in ("injuries_mixed.json", "injuries_empty.json"):
         raw = json.loads((FIX / fname).read_text(encoding="utf-8"))
-        assert set(raw) <= {"status", "injuries"}
+        assert set(raw) == {"meta", "status", "injuries"}
+        assert set(raw["meta"]) == {"note"}
+        note = raw["meta"]["note"]
+        assert isinstance(note, str)
+        assert note.count(ESPN_INJURIES_URL) == 1
+        stripped_note = note.replace(ESPN_INJURIES_URL, "")
+        assert "http" not in stripped_note
+        assert "@" not in stripped_note
+        assert re.search(r"\d{5,}", stripped_note) is None, "no player or game ids in the note"
         for team in raw["injuries"]:
             assert set(team) <= {"displayName", "injuries"}
             for e in team["injuries"]:
                 assert set(e) <= allowed_entry
                 assert set(e["athlete"]) == {"displayName"}
                 assert set(e["details"]) <= allowed_details
-        text = (FIX / fname).read_text(encoding="utf-8")
+        body = {k: v for k, v in raw.items() if k != "meta"}
+        text = json.dumps(body)
         assert "http" not in text
         assert "@" not in text
 

@@ -1,4 +1,7 @@
 {
+  "meta": {
+    "note": "Source: https://site.api.espn.com/apis/site/v2/sports/basketball/nba/injuries, captured 2026-11-28 with curl. Trimmed to 7 teams in ESPN's order (Atlanta, Boston, Charlotte, Dallas, Milwaukee, Oklahoma City, San Antonio) and, per entry, to status, date, athlete.displayName and details (type, location, detail, side, returnDate). Every captured entry sits under the team ESPN listed it under; Mitchell Robinson under Boston Celtics and Tyler Herro, Jaime Jaquez Jr. and Kasparas Jakucionis under Milwaukee Bucks are ESPN's own placements, not edits. HAND-WRITTEN (not captured), four entries in the real shape: Luka Doncic, Out (Dallas Mavericks); Giannis Antetokounmpo, Questionable (Milwaukee Bucks); Jayson Tatum, Day-To-Day (Boston Celtics); Shai Gilgeous-Alexander, Doubtful (Oklahoma City Thunder, side \"Not Specified\"). Why: none of the six tracked players was on ESPN's list at capture time. Only Out and Day-To-Day were seen live; the Questionable and Doubtful texts were never seen live and are unconfirmed against ESPN."
+  },
   "status": "success",
   "injuries": [
     {
