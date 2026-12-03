@@ -4,6 +4,7 @@ import ast
 import tomllib
 from collections.abc import Sequence
 from datetime import date
+from fnmatch import fnmatch
 from pathlib import Path
 from typing import get_type_hints
 
@@ -112,13 +113,20 @@ def test_import_boundaries() -> None:
         assert not _imported_roots(pkg / "providers" / name) & {"nba_api", "requests"}
 
 
-def test_pyproject_uses_packages_find() -> None:
+def test_pyproject_packages_find_include_is_nba_bot_star() -> None:
     data = tomllib.loads((ROOT / "pyproject.toml").read_text())
-    st = data["tool"]["setuptools"]
-    assert st["packages"]["find"]["include"] == ["nba_bot*"]
-    # setuptools is not a dev dependency, so mirror find_packages(include=["nba_bot*"]):
-    # every directory under nba_bot with an __init__.py is a package.
+    assert data["tool"]["setuptools"]["packages"]["find"]["include"] == ["nba_bot*"]
+
+
+def test_pyproject_packages_find_include_matches_every_package_dir() -> None:
+    data = tomllib.loads((ROOT / "pyproject.toml").read_text())
+    include = data["tool"]["setuptools"]["packages"]["find"]["include"]
+    # setuptools is not a dev dependency, so mirror find_packages(include=...): every
+    # directory under nba_bot with an __init__.py is a package, matched by fnmatch on its
+    # dotted name.
     found = {
         ".".join(p.parent.relative_to(ROOT).parts) for p in (ROOT / "nba_bot").rglob("__init__.py")
     }
-    assert {"nba_bot", "nba_bot.storage", "nba_bot.providers"} <= found
+    assert len(found) >= 3
+    unmatched = {name for name in found if not any(fnmatch(name, pat) for pat in include)}
+    assert unmatched == set()
