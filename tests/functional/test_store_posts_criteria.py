@@ -12,6 +12,7 @@ from __future__ import annotations
 import dataclasses
 import inspect
 import json
+import re
 import sqlite3
 import subprocess
 import sys
@@ -117,19 +118,17 @@ def _make_status(store: SqliteStore, key: str, status: str) -> None:
 def test_criterion_1_posts_table_columns_and_pk(db: Path) -> None:
     SqliteStore(db).close()
     info = _query(db, "PRAGMA table_info(posts)")
-    assert [(r[1], r[2], r[3], r[5]) for r in info] == [
-        (n, t, nn, pk) for n, t, nn, pk in POST_COLUMNS
-    ] or [(r[1], r[2], r[3], 1 if r[5] else 0) for r in info] == POST_COLUMNS
-    assert len(info) == 14
+    assert [(r[1], r[2], r[3], r[5]) for r in info] == POST_COLUMNS
 
 
 def test_criterion_1_index_on_run_id_status(db: Path) -> None:
     SqliteStore(db).close()
     found = []
     for r in _query(db, "PRAGMA index_list(posts)"):
-        cols = [c[2] for c in _query(db, f"PRAGMA index_info({r[1]})")]
-        found.append(cols)
-    assert ["run_id", "status"] in found
+        if r[1].startswith("sqlite_autoindex_"):
+            continue
+        found.append([c[2] for c in _query(db, f"PRAGMA index_info({r[1]})")])
+    assert found == [["run_id", "status"]]
 
 
 def test_criterion_1_in_memory_store_has_posts() -> None:
@@ -645,6 +644,12 @@ def test_second_store_instance_sees_first_claim_as_false(db: Path) -> None:
 # ---- store test rules: no post table dropped, no exact member count ----
 
 
-def test_post_row_is_never_deleted_no_delete_method() -> None:
-    public = {n for n in vars(Store) if not n.startswith("_")}
-    assert not {n for n in public if "delete" in n and "post" in n}
+def test_store_has_no_delete_member_and_no_delete_or_drop_posts_sql() -> None:
+    forbidden = ("delete", "remove", "drop", "purge", "clear")
+    for cls in (Store, SqliteStore):
+        bad = [n for n in dir(cls) if not n.startswith("_") and any(w in n for w in forbidden)]
+        assert bad == [], (cls.__name__, bad)
+    for rel in ("sqlite_store.py", "migrations.py"):
+        src = (ROOT / "nba_bot" / "storage" / rel).read_text(encoding="utf-8")
+        assert not re.search(r"DELETE\s+FROM\s+posts\b", src, re.IGNORECASE), rel
+        assert not re.search(r"DROP\s+TABLE\s+(IF\s+EXISTS\s+)?posts\b", src, re.IGNORECASE), rel
