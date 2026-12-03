@@ -7,6 +7,7 @@ import enum
 import re
 import subprocess
 import sys
+import typing
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -50,28 +51,49 @@ EXPECTED_FIELDS: dict[str, list[str]] = {
 }  # fmt: skip
 
 
-def _sample_value(name: str, type_name: str) -> Any:  # noqa: ANN401
-    if "GameStatus" in type_name:
+def _non_none(annotation: Any) -> Any:  # noqa: ANN401
+    """Return the annotated type, or the non-None member of `X | None`."""
+    args = typing.get_args(annotation)
+    if args:
+        members = [a for a in args if a is not type(None)]
+        assert len(members) == 1, annotation
+        return members[0]
+    return annotation
+
+
+def _sample_value(name: str, annotation: Any) -> Any:  # noqa: ANN401
+    t = _non_none(annotation)
+    if t is domain.GameStatus:
         return domain.GameStatus.FINAL
-    if "StatusLevel" in type_name:
+    if t is domain.StatusLevel:
         return domain.StatusLevel.OUT
-    if "datetime" in type_name:
+    if t is datetime:
         return datetime(2026, 11, 28, 1, 0, tzinfo=UTC)
-    if "date" in type_name:
+    if t is date:
         return date(2026, 11, 28)
-    if type_name.startswith("bool"):
+    if t is bool:
         return True
-    if type_name.startswith("int"):
+    if t is int:
         return 3
-    if type_name.startswith("float"):
+    if t is float:
         return 1.5
-    return "x"
+    if t is str:
+        return "x"
+    raise AssertionError(f"no sample value for {name}: {annotation!r}")
 
 
 def _build(cls_name: str) -> Any:  # noqa: ANN401
     cls = getattr(domain, cls_name)
-    kwargs = {f.name: _sample_value(f.name, str(f.type)) for f in dataclasses.fields(cls)}
+    kwargs = {f.name: _sample_value(f.name, f.type) for f in dataclasses.fields(cls)}
     return cls(**kwargs)
+
+
+# Criterion 1 of ticket test-cleanup/02
+@pytest.mark.parametrize("name", EXPECTED_FIELDS)
+def test_build_values_have_exactly_the_annotated_type(name: str) -> None:
+    obj = _build(name)
+    for f in dataclasses.fields(obj):
+        assert type(getattr(obj, f.name)) is _non_none(f.type), f.name
 
 
 # Criterion 1
