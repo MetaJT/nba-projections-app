@@ -358,15 +358,4 @@ def test_criterion_13_pyproject_uses_packages_find() -> None:
     assert "packages" in st and set(st["packages"]) == {"find"}
 
 
-def test_criterion_13_find_packages_returns_known_packages() -> None:
-    """setuptools is only the build backend; use it when present, otherwise skip.
-
-    The static equivalent is test_pyproject_packages_find_covers_every_package_dir in
-    test_store_reference_criteria.py, and the real install was verified by hand.
-    """
-    setuptools = pytest.importorskip("setuptools")
-    found = setuptools.find_packages(where=str(ROOT), include=["nba_bot*"])
-    assert {"nba_bot", "nba_bot.storage", "nba_bot.providers"} <= set(found)
-
-
 # ---- criterion 14 is the CI gate itself (ruff, mypy, pytest, coverage) ----
