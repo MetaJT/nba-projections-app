@@ -33,3 +33,4 @@ One entry per ticket, added by the orchestrator when the ticket closes.
 | test-cleanup/02-domain-and-store-schema-tests | test-cleanup | yes | 0 | no | None |
 | test-cleanup/03-store-posts-results-errors-tests | test-cleanup | yes | 0 | no | Decided the builder opens PRs for validator-only tickets |
 | test-cleanup/04-provider-tests | test-cleanup | yes | 0 (validator resumed after session restart) | no | None |
+| test-cleanup/05-cli-and-ingest-tests | test-cleanup | yes | 0 | no | None |
