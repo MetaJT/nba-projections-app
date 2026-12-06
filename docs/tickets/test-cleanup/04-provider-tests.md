@@ -1,7 +1,7 @@
 # 04: Make the provider tests able to fail and stop the CI skip
 
 **Feature:** test-cleanup
-**Status:** todo
+**Status:** merged (PR #33)
 
 > **Cleanup ticket** for docs/standards/testing.md "Every test must be able to fail"
 > (approved by Jordan 2026-12-02), cut from these docs/factory/warnings.md rows, which are
