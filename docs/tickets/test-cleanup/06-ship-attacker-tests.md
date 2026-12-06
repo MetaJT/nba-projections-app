@@ -1,7 +1,7 @@
 # 06: Make the ship.yml attacker tests able to fail and stop the permanent skip
 
 **Feature:** test-cleanup
-**Status:** todo
+**Status:** merged (PR #35)
 
 > **Cleanup ticket** for docs/standards/testing.md "Every test must be able to fail"
 > (approved by Jordan 2026-12-02), cut from the docs/factory/warnings.md row
