@@ -384,18 +384,9 @@ def test_c9_save_dir_writes_exactly_the_six_raw_files(
     assert main(["probe", "--save-dir", str(out)]) == 0
     files = {p.relative_to(out).as_posix() for p in out.rglob("*") if p.is_file()}
     assert files == SAVED
-    for rel in SAVED - {"espn/injuries.json"}:
-        if "team_stats" in rel:
-            continue
-        assert json.loads((out / rel).read_text()) == load(rel)
-    assert json.loads((out / "nba_api/league_dash_team_stats_advanced.json").read_text()) == load(
-        "nba_api/league_dash_team_stats_advanced.json"
-    )
-    assert json.loads(
-        (out / "nba_api/league_dash_team_stats_opponent_per100.json").read_text()
-    ) == load("nba_api/league_dash_team_stats_opponent_per100.json")
-    assert json.loads((out / "espn/injuries.json").read_text()) == load("espn/injuries_mixed.json")
-    assert not (tmp_path / "out").glob("teams*") or True
+    for rel in sorted(SAVED):
+        expected = "espn/injuries_mixed.json" if rel == "espn/injuries.json" else rel
+        assert json.loads((out / rel).read_text()) == load(expected), rel
 
 
 def test_c9_no_save_dir_writes_no_files(
