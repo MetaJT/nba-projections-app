@@ -22,7 +22,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from nba_bot import domain
-from nba_bot.domain import PlayerStatus, Projection, StatLine, StatusLevel, Team, TeamSeasonStats
+from nba_bot.domain import PlayerStatus, Projection, StatLine, StatusLevel, TeamSeasonStats
 from nba_bot.storage import base
 from nba_bot.storage.base import (
     ProjectionResult,
@@ -187,15 +187,7 @@ def test_criterion_3_migration_4_applies_on_version_3_db(db: Path) -> None:
     )
     conn.commit()
     conn.close()
-    s = SqliteStore(db)
-    s.save_team_stats(
-        [TeamSeasonStats(1610612743, "2026-27", 10, 100.0, 110.0, 110.0, 40.0, 25.0)]
-        if False
-        else [],
-        AT.date(),
-        AT,
-    )
-    s.close()
+    SqliteStore(db).close()  # opening the store applies migration 4
     assert _query(db, "PRAGMA user_version") == [(len(MIGRATIONS),)]
     names = {r[0] for r in _query(db, "SELECT name FROM sqlite_master WHERE type='table'")}
     assert set(COLUMNS) <= names
@@ -548,7 +540,3 @@ def test_design_4_4_failed_record_status_and_result_leave_no_row(
     assert _query(db, "SELECT count(*) FROM projection_results") == [(0,)]
     store.save_result(_result(pid))
     assert _query(db, "SELECT count(*) FROM projection_results") == [(1,)]
-
-
-def test_design_4_4_unused_team_import_guard() -> None:
-    assert Team is domain.Team

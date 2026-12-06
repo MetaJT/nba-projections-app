@@ -95,28 +95,47 @@ EXPECTED_FIELDS: dict[str, list[str]] = {
 }
 
 
+def _value_for(t: object) -> Any:  # noqa: ANN401
+    """Pick a sample value by the field's annotation (a type object, not a string)."""
+    if t is bool:
+        return True
+    if t is int or t == int | None:
+        return 1
+    if t is float:
+        return 1.5
+    if t is str or t == str | None:
+        return "x"
+    if t is date:
+        return DAY
+    if t is datetime:
+        return NOW
+    if t is GameStatus:
+        return GameStatus.FINAL
+    if t is StatusLevel:
+        return StatusLevel.OUT
+    raise AssertionError(f"no sample value for annotation {t!r}")
+
+
+def _expected_type(t: object) -> type:
+    """The exact type a value of annotation `t` must have (non-None member of X | None)."""
+    if t == int | None:
+        return int
+    if t == str | None:
+        return str
+    assert isinstance(t, type)
+    return t
+
+
 def _make(name: str) -> Any:  # noqa: ANN401
     cls = getattr(domain, name)
-    values: dict[str, Any] = {}
-    for f in dataclasses.fields(cls):
-        t = f.type
-        if f.name == "status":
-            values[f.name] = GameStatus.FINAL
-        elif f.name == "level":
-            values[f.name] = StatusLevel.OUT
-        elif f.name in ("game_date",):
-            values[f.name] = DAY
-        elif f.name in ("tipoff_utc", "fetched_at"):
-            values[f.name] = NOW
-        elif t == "bool":
-            values[f.name] = True
-        elif t == "float":
-            values[f.name] = 1.5
-        elif t == "int" or t == "int | None":
-            values[f.name] = 1
-        else:
-            values[f.name] = "x"
-    return cls(**values)
+    return cls(**{f.name: _value_for(f.type) for f in dataclasses.fields(cls)})
+
+
+@pytest.mark.parametrize("name", list(EXPECTED_FIELDS))
+def test_make_values_match_annotations_exactly(name: str) -> None:
+    obj = _make(name)
+    for f in dataclasses.fields(obj):
+        assert type(getattr(obj, f.name)) is _expected_type(f.type), f.name
 
 
 @pytest.mark.parametrize("name", list(EXPECTED_FIELDS))

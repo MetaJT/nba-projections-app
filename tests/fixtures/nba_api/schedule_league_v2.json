@@ -1,6 +1,6 @@
 {
  "meta": {
-  "note": "Captured from ScheduleLeagueV2(season='2026-27') on 2026-11-29 UTC, trimmed to 2026-11-20..2026-12-03 plus two Cup knockout placeholders. One game (0022600327) was hand-edited to postponedStatus 'P' / 'PPD' because none was postponed in the live data; that edit is not captured."
+  "note": "Captured from ScheduleLeagueV2(season='2026-27') on 2026-11-29 UTC, trimmed to 2026-11-20..2026-12-03 plus two Cup knockout placeholders (0022601229 and 0062600001, teams id 0). HAND-EDITED: game 0022600327 has postponedStatus set to \"P\" (captured value \"N\") and gameStatusText set to \"PPD\" (the captured gameStatusText was not recorded). Why: no game in the live capture was postponed (every postponedStatus was \"N\"), so the postponed case could not be captured. These values are unconfirmed against the live source; the real raw values for a postponed game have not been seen."
  },
  "leagueSchedule": {
   "seasonYear": "2026-27",

@@ -29,3 +29,10 @@ One entry per ticket, added by the orchestrator when the ticket closes.
 | data-providers/06-cli-probe-and-probe-workflow | data-providers | yes | 0 (validator rerun after machine sleep) | no | None (Jordan pre-approved ticket merges) |
 | data-providers/07-ingest-job-and-command | data-providers | yes | 0 (builder and validator each resumed after machine sleep) | no | None (Jordan pre-approved ticket merges) |
 | data-providers/08-approved-comment-ship-workflow | data-providers | yes | 0 (builder and validator each resumed after machine sleep) | no | Decided /approved replaces the ship label (D15) |
+| test-cleanup/01-label-hand-edited-fixtures | test-cleanup | yes | 0 | no | Chose to add ticket 07 for the four tests that skip in CI |
+| test-cleanup/02-domain-and-store-schema-tests | test-cleanup | yes | 0 | no | None |
+| test-cleanup/03-store-posts-results-errors-tests | test-cleanup | yes | 0 | no | Decided the builder opens PRs for validator-only tickets |
+| test-cleanup/04-provider-tests | test-cleanup | yes | 0 (validator resumed after session restart) | no | None |
+| test-cleanup/05-cli-and-ingest-tests | test-cleanup | yes | 0 | no | None |
+| test-cleanup/06-ship-attacker-tests | test-cleanup | yes | 0 | no | None |
+| test-cleanup/07-telemetry-checks-without-skips | test-cleanup | yes | 0 | no | Asked for this ticket (no skipped tests in CI) |

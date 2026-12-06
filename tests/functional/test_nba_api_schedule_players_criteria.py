@@ -271,24 +271,28 @@ def test_c9_drops_not_logged_and_do_not_raise(
 
 
 def test_c9b_season_type_config_never_read() -> None:
-    """Criterion 9: the provider never reads config.season_type.
+    """Criterion 9: the provider never reads the season type from config.
 
-    AST check, not a substring check: a `season_type` parameter or keyword is legitimate
-    (ticket 04); reading it off a config object, or importing the config module, is not.
+    AST check over nba_bot/providers/nba_api_provider.py: no `ast.Attribute` node has
+    `attr == "season_type"` (whatever its owner is called); the module imports neither
+    `nba_bot.config` nor `tomllib`; and no string constant in it contains `bot.toml`.
+    A `season_type` parameter or keyword argument is legitimate (it is passed in).
     """
     tree = ast.parse((ROOT / "nba_bot" / "providers" / "nba_api_provider.py").read_text())
     for node in ast.walk(tree):
-        if isinstance(node, ast.ImportFrom) and node.module:
-            assert not node.module.startswith("nba_bot.config")
-            if node.module == "nba_bot":
+        assert not (isinstance(node, ast.Attribute) and node.attr == "season_type")
+        if isinstance(node, ast.ImportFrom):
+            module = node.module or ""
+            assert not module.startswith("nba_bot.config")
+            assert module != "tomllib"
+            if module == "nba_bot":
                 assert all(a.name != "config" for a in node.names)
         if isinstance(node, ast.Import):
-            assert not any(a.name.startswith("nba_bot.config") for a in node.names)
-        if isinstance(node, ast.Attribute) and node.attr == "season_type":
-            # only legal on `self`-free plain names that are not config objects
-            owner = node.value
-            assert not (isinstance(owner, ast.Name) and "config" in owner.id.lower())
-            assert not (isinstance(owner, ast.Attribute) and "config" in owner.attr.lower())
+            for a in node.names:
+                assert not a.name.startswith("nba_bot.config")
+                assert a.name != "tomllib"
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            assert "bot.toml" not in node.value
 
 
 def test_c10_only_002_and_nonzero_int_teams(sched: dict[str, Any]) -> None:

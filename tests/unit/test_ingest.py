@@ -9,7 +9,6 @@ from pathlib import Path
 import pytest
 from ingest_support import ROOT, SEASON, T0, FakeProvider, clock, config
 
-from nba_bot.clock import FixedClock
 from nba_bot.domain import ScheduledGame, Team
 from nba_bot.jobs import ingest as ingest_mod
 from nba_bot.jobs.ingest import DEFAULT_MAX_AGE, IngestSummary, run_ingest
@@ -38,7 +37,7 @@ def test_first_ingest_fills_store(store: SqliteStore) -> None:
     assert p.calls[3] == ("get_player_game_logs", (SEASON, config().season_type))
     assert all(store.get_team(t.team_id) == t for t in p.teams)
     assert all(store.get_game(g.game_id) == g for g in p.games)
-    assert all(store.get_player(x.player_id) for x in p.players)
+    assert all(store.get_player(x.player_id) == x for x in p.players)
     assert all(store.get_game_log(x.game_id, x.player_id) == x for x in p.logs)
     assert set(store.team_stats_as_of(SEASON, date(2026, 11, 28))) == {t.team_id for t in p.stats}
     assert [store.last_fetched(r) for r in RES] == [T0] * 4
@@ -176,7 +175,3 @@ def test_imports_are_protocol_only() -> None:
     banned = ("nba_api", "requests", "sqlite3", "nba_bot.providers.nba_api_provider")
     assert not [m for m in mods if m.startswith(banned) or "espn" in m]
     assert ingest_mod.DEFAULT_MAX_AGE == DAY
-
-
-def test_fixed_clock_type() -> None:
-    assert isinstance(clock(), FixedClock)

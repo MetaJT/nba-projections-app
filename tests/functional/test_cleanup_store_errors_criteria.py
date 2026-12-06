@@ -5,6 +5,7 @@ All tests run on real SQLite files in tmp_path; nothing touches the network.
 
 from __future__ import annotations
 
+import ast
 import inspect
 import re
 import sqlite3
@@ -330,28 +331,22 @@ def _bad_log() -> PlayerGameLog:
 
 
 @pytest.mark.parametrize(
-    ("method", "good_call", "bad_call", "table", "key"),
+    ("method", "good_call", "table"),
     [
         (
             "upsert_teams",
             lambda s: s.upsert_teams([Team(1, "AAA", "A"), _bad_team()]),
-            None,
             "teams",
-            "team_id",
         ),
         (
             "upsert_games",
             lambda s: s.upsert_games([_game("G1"), _bad_game()], AT),
-            None,
             "games",
-            "game_id",
         ),
         (
             "upsert_player_game_logs",
             lambda s: s.upsert_player_game_logs([_log("G1"), _bad_log()]),
-            None,
             "player_game_logs",
-            "game_id",
         ),
     ],
 )
@@ -360,9 +355,7 @@ def test_criterion_9_batch_not_null_is_store_error_and_atomic(
     db: Path,
     method: str,
     good_call: Callable[[SqliteStore], None],
-    bad_call: None,
     table: str,
-    key: str,
 ) -> None:
     with pytest.raises(StoreError) as exc:
         good_call(store)
@@ -469,7 +462,7 @@ def test_criterion_12_every_public_method_wraps_sqlite_errors(db: Path) -> None:
         except sqlite3.Error as err:  # pragma: no cover - failure path
             pytest.fail(f"{name} leaked {type(err).__name__}: {err}")
         except TypeError:
-            # Wrong guessed signature in this test; caught by the signature check below.
+            # A TypeError means the call above passes arguments the method does not accept.
             pytest.fail(f"{name}: test call has the wrong signature")
         else:
             pytest.fail(f"{name} did not raise on a closed connection")
@@ -486,10 +479,11 @@ def seeded(store: SqliteStore) -> SqliteStore:
     store.upsert_games([_game()], AT)
     store.save_team_stats([_stats(1)], date(2026, 11, 27), AT)
     store.upsert_player_game_logs([_log()])
-    store.save_projection(PROJ, AT)
+    pid1 = store.save_projection(PROJ, AT)
     store.record_status(GID, PlayerStatus(10, StatusLevel.OUT, None, "src", AT))
     pid2 = store.save_projection(PROJ2, AT)
-    assert pid2
+    assert pid2 != pid1
+    store.save_result(_result(pid1))
     store.claim_post(_post("keep", "r1"))
     return store
 
@@ -525,6 +519,7 @@ def test_criterion_13_naive_datetime_rejected_nothing_written(
     seeded: SqliteStore, db: Path, method: str, name: str, call: Callable[[SqliteStore], object]
 ) -> None:
     before = _counts(db)
+    assert len(before["projection_results"]) == 1
     with pytest.raises(ValueError) as exc:
         call(seeded)
     assert name in str(exc.value)
@@ -658,15 +653,38 @@ def test_criterion_20_iso_text_comment_on_games_tipping_between() -> None:
 
 def test_criterion_21_unit_tests_have_no_vacuous_asserts_or_raw_sqlite_expectations() -> None:
     unit = ROOT / "tests" / "unit"
+    store_methods = {n for n, _ in inspect.getmembers(base.Store, inspect.isfunction)}
+    store_methods = {n for n in store_methods if not n.startswith("_")}
     for f in unit.glob("*.py"):
         text = f.read_text()
-        assert "assert store is not None" not in text.splitlines(), f.name
-        if f.name.startswith("test_sqlite_store_"):
-            for m in re.finditer(r"pytest\.raises\(sqlite3\.", text):
-                # allowed only where the test calls sqlite3 directly, not a Store method
-                line_start = text.rfind("\n", 0, m.start()) + 1
-                following = text[m.end() : m.end() + 400]
-                assert "store." not in following.split("\n\n")[0], (f.name, line_start)
+        vacuous = [
+            i
+            for i, line in enumerate(text.splitlines(), 1)
+            if line.strip() == "assert store is not None"
+        ]
+        assert vacuous == [], (f.name, vacuous)
+        if not (f.name.startswith("test_sqlite_store_")):
+            continue
+        for node in ast.walk(ast.parse(text)):
+            if not isinstance(node, ast.With):
+                continue
+            for item in node.items:
+                ctx = item.context_expr
+                if not (
+                    isinstance(ctx, ast.Call)
+                    and ast.unparse(ctx.func) == "pytest.raises"
+                    and ctx.args
+                    and ast.unparse(ctx.args[0]).startswith("sqlite3.")
+                ):
+                    continue
+                for stmt in node.body:
+                    for call in ast.walk(stmt):
+                        if isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute):
+                            assert call.func.attr not in store_methods, (
+                                f.name,
+                                node.lineno,
+                                call.func.attr,
+                            )
 
 
 def test_criterion_22_gates_pass() -> None:

@@ -25,6 +25,7 @@ SHIP_PATH = ROOT / ".github" / "workflows" / "ship.yml"
 SHA = "0123456789abcdef0123456789abcdef01234567"
 MOVED = "fedcba9876543210fedcba9876543210fedcba98"
 SENTINEL = "SENTINEL-4471"
+TOKEN = "tok-SENTINEL-9f3c"
 
 # The stub records every call. `pr merge` emulates --match-head-commit: it is refused when the
 # sha given differs from STUB_CURRENT_HEAD (the head after the pull request moved).
@@ -123,7 +124,9 @@ def _run(
     gh.chmod(gh.stat().st_mode | stat.S_IXUSR)
     log = tmp / "log"
     log.write_text("")
-    (tmp / "view.json").write_text(json.dumps(_pr() if pr is None else pr))
+    # A str is written exactly as given (raw, possibly not JSON); anything else as JSON.
+    view = pr if isinstance(pr, str) else json.dumps(_pr() if pr is None else pr)
+    (tmp / "view.json").write_text(view)
     (tmp / "api.json").write_text(
         api_raw if api_raw is not None else json.dumps(_api(_ci()) if api is None else api)
     )
@@ -196,7 +199,6 @@ def test_job_guards_use_owner_login_and_created_only() -> None:
         '"; touch PWNED; echo "',
         "/approved' ; touch PWNED ; '",
         "/approved\\\ntouch PWNED",
-        "/approved\x00",
         "/approvedd",
         "//approved",
         "/approved/",
@@ -206,10 +208,7 @@ def test_job_guards_use_owner_login_and_created_only() -> None:
     ],
 )
 def test_nonmatching_or_hostile_body_is_inert(tmp_path: Path, payload: str) -> None:
-    try:
-        r = _run(tmp_path, body=payload + SENTINEL if payload else payload)
-    except ValueError:  # NUL cannot be put in an environment variable
-        pytest.skip("NUL byte not representable in the environment")
+    r = _run(tmp_path, body=payload + SENTINEL if payload else payload)
     assert r.proc.returncode == 0, r.proc.stderr
     assert r.log == []
     _assert_clean(r, body_marker=SENTINEL)
@@ -218,16 +217,23 @@ def test_nonmatching_or_hostile_body_is_inert(tmp_path: Path, payload: str) -> N
 
 @pytest.mark.parametrize("body", ["$(touch PWNED)", "`touch PWNED`", "${GH_TOKEN}"])
 def test_metacharacter_body_does_not_reach_a_command_line(tmp_path: Path, body: str) -> None:
-    r = _run(tmp_path, body=f"{body} {SENTINEL}")
+    r = _run(tmp_path, body=f"{body} {SENTINEL}", env_extra={"GH_TOKEN": TOKEN})
     assert r.log == []
     _assert_clean(r, body_marker=SENTINEL)
-    assert "x" != r.proc.stdout.strip()  # the token value is not echoed either
+    # the token value is not echoed, logged or passed to a command either
+    assert TOKEN not in r.proc.stdout
+    assert TOKEN not in r.proc.stderr
+    assert TOKEN not in "\n".join(r.log)
 
 
 def test_exact_body_with_valid_everything_merges_and_body_is_not_logged(tmp_path: Path) -> None:
     r = _run(tmp_path, body="  /APPROVED\r\n")
     assert r.proc.returncode == 0, r.proc.stderr
     assert r.merges == [f"pr merge 5 --merge --match-head-commit {SHA}"]
+    # the body as sent is never printed or logged when the script accepts it
+    assert "/APPROVED" not in r.proc.stdout
+    assert "/APPROVED" not in r.proc.stderr
+    assert "/APPROVED" not in "\n".join(r.log)
 
 
 # ---- Guard 5: pull request shape ----
@@ -278,16 +284,9 @@ def test_pr_view_failure_never_merges(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("raw", ["", "not json", "[]", "null"])
 def test_pr_view_garbage_never_merges(tmp_path: Path, raw: str) -> None:
-    (tmp_path / "bin").mkdir()
-    r = _run(tmp_path, pr=raw)  # json.dumps of a str yields a JSON string, still not an object
-    assert r.proc.returncode != 0 or r.merges == []
-    _assert_no_merge(r)
-
-
-def test_empty_pr_number_never_merges(tmp_path: Path) -> None:
-    # The stub does not fail on an empty number, so the merge line must still be the
-    # exact form; with a real gh an empty number makes `pr view` fail.
-    r = _run(tmp_path, pr_number="", env_extra={"STUB_VIEW_RC": "1"})
+    r = _run(tmp_path, pr=raw)  # a str is written to view.json raw, not through json.dumps
+    assert (tmp_path / "view.json").read_text() == raw
+    assert r.proc.returncode != 0 or len(r.comments) == 1
     _assert_no_merge(r)
 
 

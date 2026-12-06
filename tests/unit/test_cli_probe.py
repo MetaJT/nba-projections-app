@@ -3,7 +3,6 @@
 import dataclasses
 import json
 import re
-import shutil
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
@@ -293,7 +292,3 @@ def test_readme_and_imports() -> None:
     assert "workflow_dispatch" in readme
     source = (ROOT / "nba_bot" / "cli.py").read_text(encoding="utf-8")
     assert not re.search(r"^\s*(import|from)\s+(nba_api|requests)\b", source, re.M)
-
-
-def test_copy_helper_unused() -> None:
-    assert shutil  # keep import used for tmp copies in future tests
