@@ -134,3 +134,4 @@
 {"ticket": "07-telemetry-checks-without-skips", "feature": "test-cleanup", "worker": "builder", "model": "sonnet", "round": 1, "result": "passed", "reason": null, "started_at": "2026-12-06T22:02:44Z", "ended_at": "2026-12-06T22:05:28Z"}
 {"ticket": "07-telemetry-checks-without-skips", "feature": "test-cleanup", "worker": "validator", "model": "sonnet", "round": 1, "result": "passed", "reason": null, "started_at": "2026-12-06T22:05:28Z", "ended_at": "2026-12-06T22:10:55Z"}
 {"ticket": "07-telemetry-checks-without-skips", "feature": "test-cleanup", "worker": "reviewer", "model": "opus", "round": 1, "result": "passed", "reason": null, "started_at": "2026-12-06T22:10:55Z", "ended_at": "2026-12-06T22:14:29Z"}
+{"ticket": null, "feature": "test-cleanup", "worker": "validator (end-to-end)", "model": "sonnet", "round": 1, "result": "passed", "reason": null, "started_at": "2026-12-06T22:16:26Z", "ended_at": "2026-12-06T22:28:58Z"}
