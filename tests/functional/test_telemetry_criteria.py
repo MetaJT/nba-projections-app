@@ -4,14 +4,13 @@ Amended (round 2) for the launcher design. The collector YAML is read with yaml.
 Files are read lazily so a missing file fails its own criterion, not
 collection. Criteria 1, 2, 10 and 11 are also covered by tests/unit/test_run_claude.py; the
 tests here check them from the outside (loaded by path, and by running the launcher as a
-script against a fake `claude`). Criteria 8 and 9 are MANUAL checks run by Jordan and are not
-automated here.
+script against a fake `claude`). Criteria 8 and 9 are now the manual checklist in
+docs/ops/telemetry.md ("Manual checks"), not tests. CI cannot run them.
 """
 
 import ast
 import os
 import re
-import shutil
 import subprocess
 import sys
 import tomllib
@@ -23,6 +22,7 @@ from urllib.parse import urlparse
 
 import pytest
 import yaml
+from conftest import markdown_section
 
 ROOT = Path(__file__).resolve().parents[2]
 LAUNCHER_PATH = ROOT / "telemetry" / "run_claude.py"
@@ -206,18 +206,6 @@ def test_c7_doc_does_not_mention_project_settings() -> None:
     assert ".claude/settings.json" not in _doc()
 
 
-# Criteria 8 and 9 are manual checks run by Jordan on his machine (collector, real claude,
-# real network). They cannot run in CI; recorded here so the mapping is visible.
-@pytest.mark.skip(reason="MANUAL criterion 8: launcher exports to the local collector")
-def test_c8_manual_export_reaches_collector() -> None:
-    raise AssertionError("manual")
-
-
-@pytest.mark.skip(reason="MANUAL criterion 9: launcher works with the collector stopped")
-def test_c9_manual_works_with_collector_stopped() -> None:
-    raise AssertionError("manual")
-
-
 def _run_launcher(path: str, *args: str) -> subprocess.CompletedProcess[str]:
     """Run the launcher as a script (the real `python telemetry/run_claude.py` path)."""
     env = {"PATH": path, "HOME": os.environ.get("HOME", "/"), "OTEL_METRICS_EXPORTER": "none"}
@@ -288,14 +276,54 @@ def test_c12_pyproject_mypy_and_coverage_config() -> None:
 # pytest exiting 0 is this suite passing.
 
 
-# Extra evidence for criteria 4 and 5: the real collector accepts the config.
-@pytest.mark.skipif(shutil.which("otelcol-contrib") is None, reason="otelcol-contrib not installed")
-def test_c4_c5_collector_validates_config() -> None:
-    result = subprocess.run(
-        ["otelcol-contrib", "validate", "--config", "telemetry/otel-collector.yaml"],
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
-        timeout=60,
+# Criterion 3 of test-cleanup/07: the collector config is pinned exactly.
+EXPECTED_COLLECTOR_CONFIG: dict[str, Any] = {
+    "receivers": {"otlp": {"protocols": {"grpc": {"endpoint": "localhost:4317"}}}},
+    "exporters": {
+        "file": {
+            "path": "telemetry/output/claude-code.json",
+            "create_directory": True,
+            "rotation": {"max_megabytes": 10, "max_backups": 3},
+        }
+    },
+    "service": {
+        "pipelines": {
+            "metrics": {"receivers": ["otlp"], "exporters": ["file"]},
+            "logs": {"receivers": ["otlp"], "exporters": ["file"]},
+        }
+    },
+}
+
+
+def test_cleanup07_c3_collector_config_equals_exact_literal() -> None:
+    assert _collector() == EXPECTED_COLLECTOR_CONFIG, (
+        "telemetry/otel-collector.yaml changed. Run manual check 3 in docs/ops/telemetry.md "
+        "(the collector validate command) and pass it before this literal is updated."
     )
-    assert result.returncode == 0, result.stderr
+
+
+# Criterion 4 of test-cleanup/07: the "Manual checks" section of the doc.
+MANUAL_CHECKS_PHRASES = [
+    "CI does not run these checks",
+    "after any change to `telemetry/run_claude.py` or `telemetry/otel-collector.yaml`",
+    "env | grep -E '^(OTEL_|CLAUDE_CODE_ENABLE_TELEMETRY)'",
+    'python telemetry/run_claude.py -p "say hi"',
+    "60 seconds",
+    "claude_code.",
+    "names only",
+    "nothing listening on `localhost:4317`",
+    "exits with code 0",
+    # Built from parts so this file never contains the search string of test-cleanup/07
+    # criterion 1.
+    "otelcol-contrib" + " validate --config telemetry/otel-collector.yaml",
+]
+
+
+def test_cleanup07_c4_manual_checks_section_wording_and_three_numbered_lines() -> None:
+    section = markdown_section(_doc(), "Manual checks")
+    collapsed = " ".join(section.split())
+    for phrase in MANUAL_CHECKS_PHRASES:
+        assert phrase in collapsed, phrase
+    numbered = [line for line in section.splitlines() if re.match(r"^\d+\. ", line)]
+    assert len(numbered) == 3, numbered
+    assert [line[:3] for line in numbered] == ["1. ", "2. ", "3. "]
