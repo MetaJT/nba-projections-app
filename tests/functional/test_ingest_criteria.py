@@ -41,6 +41,7 @@ from nba_bot.providers.nba_api_provider import (
     parse_team_stats,
     parse_teams,
 )
+from nba_bot.seasons import nba_date, season_for
 from nba_bot.storage.base import Store, StoreConflictError, StoreError
 from nba_bot.storage.sqlite_store import SqliteStore
 
@@ -432,24 +433,44 @@ def _patch_nba_fetches(monkeypatch: pytest.MonkeyPatch) -> None:
     )
 
 
-def test_c18_real_wiring_with_patched_fetches(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def _c18_run_and_read_back(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     db = tmp_path / "db.sqlite3"
     monkeypatch.setenv("BOT_CONFIG_PATH", str(CONFIG_PATH))
     monkeypatch.setenv("BOT_DB_PATH", str(db))
     _patch_nba_fetches(monkeypatch)
     assert main(["ingest", "--force"]) == 0
     fake = Fake()
+    cfg = load_config(CONFIG_PATH, {})
+    day = nba_date(SystemClock().now(), cfg.league_tz)
+    season = season_for(day)
     store = SqliteStore(db)
-    assert store.get_game(fake.games[0].game_id) is not None
-    assert store.get_player(fake.players[0].player_id) is not None
-    lg = fake.logs[0]
-    assert store.get_game_log(lg.game_id, lg.player_id) is not None
-    # the real clock is used here, so read back through the stored fetch time
-    fetched = store.last_fetched("team_stats:" + SEASON) or store.last_fetched("team_stats:2027-28")
-    assert fetched is not None
-    store.close()
+    try:
+        assert store.get_game(fake.games[0].game_id) is not None
+        assert store.get_player(fake.players[0].player_id) is not None
+        lg = fake.logs[0]
+        assert store.get_game_log(lg.game_id, lg.player_id) is not None
+        stats = store.team_stats_as_of(season, day)
+        assert stats
+        fixture_ids = {s.team_id for s in fake.stats}
+        assert fixture_ids
+        assert set(stats) == fixture_ids
+    finally:
+        store.close()
+
+
+def test_c18_real_wiring_with_patched_fetches(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _c18_run_and_read_back(tmp_path, monkeypatch)
+
+
+def test_c18_real_wiring_does_not_depend_on_system_date(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ticket test-cleanup/05 criterion 6: system date moved into the next season."""
+    moved = datetime(2027, 11, 1, 17, 0, tzinfo=UTC)
+    monkeypatch.setattr(SystemClock, "now", lambda self: moved)
+    _c18_run_and_read_back(tmp_path, monkeypatch)
 
 
 def test_c19_missing_db_dir_exit_1(
