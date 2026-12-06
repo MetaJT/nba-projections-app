@@ -1,7 +1,7 @@
 # 07: Move the manual telemetry checks into a checklist and stop the collector-binary skips
 
 **Feature:** test-cleanup
-**Status:** todo
+**Status:** merged (PR #36)
 
 > **Cleanup ticket** for docs/standards/testing.md "A test does not skip in CI. If it needs
 > something CI does not have, it is rewritten or the need is added to CI." (approved by
