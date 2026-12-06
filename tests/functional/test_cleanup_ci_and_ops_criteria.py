@@ -5,8 +5,6 @@ check run) cannot run inside pytest; its evidence is a `gh api` comment on the p
 """
 
 import re
-import shutil
-import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -120,18 +118,30 @@ def test_criterion_10_deploy_flow_github_token_no_push() -> None:
     assert "no `push` event on `main`" in section
 
 
-@pytest.mark.skipif(
-    shutil.which("otelcol-contrib") is None
-    and not (Path.home() / ".local/bin/otelcol-contrib").exists(),
-    reason="otelcol-contrib not installed",
+# core/02 criterion 11 (the collector validate command) is now manual check 3 in
+# docs/ops/telemetry.md. The config itself is pinned by
+# test_cleanup07_c3_collector_config_equals_exact_literal in test_telemetry_criteria.py.
+
+
+# test-cleanup/07 criterion 1: no skips and no collector-binary check in the two telemetry
+# test files. The search strings are built from parts so this test does not match itself.
+_FORBIDDEN = [
+    "pytest.mark." + "skip",
+    "skip" + "if",
+    "pytest." + "skip",
+    "otelcol-contrib " + "validate",
+    "shutil." + "which",
+    "test_c8_manual_export_" + "reaches_collector",
+    "test_c9_manual_works_with_" + "collector_stopped",
+    "test_c4_c5_collector_" + "validates_config",
+    "test_criterion_11_otelcol_" + "validate_exits_zero",
+]
+
+
+@pytest.mark.parametrize(
+    "name", ["test_telemetry_criteria.py", "test_cleanup_ci_and_ops_criteria.py"]
 )
-def test_criterion_11_otelcol_validate_exits_zero() -> None:
-    binary = shutil.which("otelcol-contrib") or str(Path.home() / ".local/bin/otelcol-contrib")
-    result = subprocess.run(
-        [binary, "validate", "--config", "telemetry/otel-collector.yaml"],
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert result.returncode == 0, result.stdout + result.stderr
+def test_cleanup07_c1_no_skips_or_collector_binary_checks(name: str) -> None:
+    text = (Path(__file__).parent / name).read_text()
+    found = [needle for needle in _FORBIDDEN if needle in text]
+    assert found == [], found

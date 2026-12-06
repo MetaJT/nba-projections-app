@@ -4,7 +4,8 @@ Each test names the acceptance criterion it checks. Saved fixtures only; no netw
 git history. The pre-ticket content of each fixture is pinned two ways, because CI must not
 depend on git: a SHA-256 of the canonical JSON of the pre-ticket object (taken from
 origin/main before this ticket, "meta" removed), and, for the ESPN parse results, the exact
-expected values computed from the pre-ticket copies.
+expected values computed from the pre-ticket copies. The pins stand for the three labeled
+fixtures only.
 """
 
 from __future__ import annotations
@@ -34,22 +35,6 @@ PRE_TICKET_SHA256 = {
     "espn/injuries_mixed.json": "67c6b7ae409ace9994723974c66527be27cdec9c30e1ead9993a20d1e7b383ad",
     "espn/injuries_empty.json": "1d4fb322a602b97d5e03707cbb56eb3e80747ede84934561b53c1e27e8e12223",
 }
-# Raw-byte SHA-256 of the fixtures this ticket must not touch (from origin/main).
-UNTOUCHED_SHA256 = {
-    "nba_api/common_all_players.json": (
-        "c78f2695d22fdd32226dcf7637279493996ea538d543e1f85cd15ce3fd74ad52"
-    ),
-    "nba_api/league_dash_team_stats_advanced.json": (
-        "11dc0ebea68b83bf6375261ac8c257a67fc573c934869f80296f4eae9a2c1eec"
-    ),
-    "nba_api/league_dash_team_stats_opponent_per100.json": (
-        "7055fe48f4fea042f47c564bcdf44dc49d052949624a3b7129517eeb03f26184"
-    ),
-    "nba_api/league_game_log_players.json": (
-        "004b5e3e2c4288347c36b71df527e53275d151371109e395d87ef096903a78db"
-    ),
-}
-
 # Pre-ticket parse results for the six tracked players: (level, detail) by player id.
 A = StatusLevel.AVAILABLE
 EXPECTED_MIXED: dict[int, tuple[StatusLevel, str | None]] = {
@@ -202,11 +187,12 @@ def test_c6_parse_results_for_the_six_players_match_the_pre_ticket_results(
     assert result == want
 
 
-# ---- criterion 7: only the three fixtures changed ----------------------------------------
+# ---- test-cleanup/07 criterion 2: the lasting fixture-set test is gone -------------------
 
 
-def test_c7_the_other_fixtures_are_byte_identical_and_no_fixture_was_added() -> None:
-    on_disk = {p.relative_to(FIXTURES).as_posix() for p in FIXTURES.rglob("*") if p.is_file()}
-    assert on_disk == {".gitkeep", *PRE_TICKET_SHA256, *UNTOUCHED_SHA256}
-    for rel, digest in UNTOUCHED_SHA256.items():
-        assert hashlib.sha256((FIXTURES / rel).read_bytes()).hexdigest() == digest, rel
+def test_cleanup07_c2_removed_test_and_table_absent_and_c2_c5_kept() -> None:
+    text = Path(__file__).read_text()
+    assert ("test_c7_the_other_fixtures_are_" + "byte_identical") not in text
+    assert ("UNTOUCHED" + "_SHA256") not in text
+    assert "def test_c2_schedule_equals_its_pre_ticket_copy_without_meta" in text
+    assert "def test_c5_espn_fixture_equals_its_pre_ticket_copy_without_meta" in text
