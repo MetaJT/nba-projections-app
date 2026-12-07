@@ -69,4 +69,28 @@ Log entry for each ticket: ticket and feature, passed first time (yes or no), nu
 rounds, escalated (yes or no), and where Jordan stepped in.
 
 Never skip a STOP, never merge into main without Jordan's approval, and never push to main
-directly.
+directly. A STOP that a standing approval below covers is approved in advance, not skipped.
+
+## Standing approvals (since 2026-12-07)
+
+Jordan approved these in advance on 2026-12-07 so the line can run without waiting for him.
+They hold until he withdraws them. When he does, delete this section and go back to the
+STOPs above.
+
+- Designs (step 1): do not stop. Take the architect's recommendations, then tell Jordan
+  what was decided and list every open question.
+- Tickets (step 2): do not stop. The builder starts on the first ticket.
+- Feature merges into main (step 4): once the validator's end-to-end run passes and `ci`
+  passes on the feature's pull request, merge the pull request yourself at the exact
+  commit `ci` passed on. If main has moved, update the feature branch from main and wait
+  for `ci` again first. Tell Jordan after each merge. Never comment `/approved`: that
+  comment stays Jordan's, and `ship.yml` is unchanged.
+
+Still stop and bring it to Jordan when:
+- a pull request has been sent back three times (the escalation rule),
+- a worker reports that the work would break a project rule above, or
+- anything would post to Discord for the first time, or needs a secret or setting only
+  Jordan can add.
+
+In docs/factory/log.md, write "pre-approved by Jordan (standing approval)" under where
+Jordan stepped in for each gate this section covered.

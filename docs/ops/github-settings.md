@@ -47,6 +47,12 @@ Add an Actions secret named `DISCORD_WEBHOOK_URL_STAGING`. Apply it before featu
 
 ## Deploy flow
 
+**While Jordan's standing approval is in force** (see `CLAUDE.md`, "Standing approvals",
+since 2026-12-07), the orchestrator merges a finished feature pull request itself once `ci`
+has passed on its head commit, and steps 2 to 5 below do not apply. `ship.yml` is unchanged
+and still merges on Jordan's `/approved` comment. The owner check in `ship.yml` must stay:
+this repository is public, so without it anyone on GitHub could start a merge.
+
 1. After the last ticket merges and the validator's end-to-end run passes on the feature
    branch, the orchestrator opens a pull request `feature/<name>` into `main`, waits for
    the `ci` check to finish (`gh pr checks <number> --watch`), and tells Jordan the pull
