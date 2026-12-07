@@ -103,6 +103,8 @@ Jordan signs off at three points to start:
 
 The first version of this design had Jordan approve every ticket's pull request. In practice he pre-approved ticket merges from the first feature on, because CI, the validator, and the reviewer already gate each ticket. The gate now sits at the feature, where the code ships. A pull request that is sent back three times still stops and comes to him.
 
+**Standing approvals.** On 2026-12-07 Jordan approved all three gates in advance, to keep the line moving without waiting for him: designs, tickets, and feature merges into `main`. The orchestrator merges a feature once the end-to-end run and `ci` pass, and tells him afterward. Escalations after three rounds still come to him. The approval holds until he withdraws it, and the exact rules are in `CLAUDE.md` under "Standing approvals".
+
 **Step-back rule:** once 3 features in a row go through with no changes from Jordan and no escalations, the design and ticket sign-offs are dropped. The approval of each feature into `main` stays the longest, since it is the step that ships code.
 
 The end goal is guardrails solid enough that Jordan isn't needed in the loop, and the factory can generate its own follow-up items when a new feature is called for.
