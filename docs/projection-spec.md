@@ -144,6 +144,40 @@ The storage built in feature 2 already covers most of this method. Two things ar
 
 The parts of the technical design that change are the projection formula and its inputs (section 4.5), the data providers (section 4.3), the tables (section 3.2), and the plan for the projection feature. The pace formula also changes: the design averages the two teams' paces, and this spec adds them and subtracts the league average.
 
+## Weekly Review Post
+
+One short post each week turns the nightly evals into a to-do list. It is built with the eval feature. One game is mostly noise, so the model is changed on weekly patterns and not on single nights.
+
+This post is not yet in the technical design. The architect adds it before the next-day-eval feature is cut into tickets.
+
+1. **Accuracy.** The average miss for points, rebounds, and assists, against the targets and against last week.
+2. **Against the benchmark.** Whether the full model beat the simple one, and by how much.
+3. **Per player.** Each player's average miss, and whether the bot ran high or low on him.
+4. **Where the misses came from.** How much was minutes and how much was rates, and how the bot did on back-to-backs, in blowouts, and on nights a key teammate sat.
+5. **Biggest miss of the week**, with the reason, and any change worth backtesting.
+
+## Future Improvements
+
+These are not in version 1. Each one is added only if the backtest shows it lowers the error.
+
+### Measured luck
+
+Luck is measured, not set by hand. A dial adjusted after each night ends up chasing noise.
+
+- **The measure.** For each game, compare what he scored with what his shot volume and his normal shooting percentages predicted. That gap is the luck.
+- **How it is used.** A hot streak built on shooting far above his norm is trusted less. A hot streak built on more shots is trusted more. In the model, luck becomes how hard recent results are pulled back toward his baseline.
+- **How it is set.** Backtesting sets that number.
+
+### More factors to test
+
+| Factor | What it would capture |
+| --- | --- |
+| Rest, travel, and home or away | Days of rest beyond the back-to-back trim, long road trips, and home court |
+| Role changes | A trade or a lineup shift that changes his usage, so older games count for less |
+| Opponent injuries | A missing defender, such as a rim protector, that the team's season numbers don't show |
+| Late-season situations | Stars being rested, and teams that are tanking |
+| A range for each projection | A floor and a ceiling next to the single number |
+
 ## Decisions
 
 Decided by Jordan on 2026-12-02:
