@@ -16,7 +16,17 @@ answer the TPM's feature 3 questions Q1 to Q5 (docs/tickets/data-providers/READM
 schedule season type, bad provider rows, malformed responses, `EspnStatusProvider` details,
 and `run_ingest` and CLI details. The rules are in sections 4.3, 4.6 and 4.10. One
 confirmation for Jordan is in 7.3 item 2.
-**Source:** docs/PRD.md (v1)
+**Revised 2026-12-07 (projection method), pending Jordan's sign-off:** the projection
+method now follows docs/projection-spec.md. Two models run side by side (`full` is
+posted, `baseline` is the benchmark; D16). New data: player positions and three past
+seasons of game logs, loaded by a backfill (sections 3.2, 4.3, 4.6). Opponent measures,
+pace and net rating are computed from the stored game logs (D19). The formula is in
+section 4.5, the eval additions in 4.6 and 4.7, the backtest in 4.12, and the remaining
+features are renumbered in section 8 (features 1 to 3 and `test-cleanup` are built and
+unchanged). New decisions D16 to D30 are in section 7.2; the questions for Jordan are in
+7.3 items 3 to 9. Features 1 to 3 are write-once: every change to built code below is a
+new numbered migration or an additive interface change, and each one says so.
+**Source:** docs/PRD.md (v1), docs/projection-spec.md
 
 ---
 
@@ -24,16 +34,23 @@ confirmation for Jordan is in 7.3 item 2.
 
 A Python application, run only by GitHub Actions scheduled workflows, that:
 
-1. Ingests the NBA season schedule, league-wide player game logs, and league-wide team
-   stats through a data-provider interface (nba_api is the only MVP stats provider).
+1. Ingests the NBA season schedule, league-wide player game logs, league-wide team stats
+   and player positions through data-provider interfaces (nba_api is the only MVP stats
+   provider). Game logs for the three past seasons are loaded once by a backfill.
 2. About 60 minutes before each tip-off involving a tracked player, re-checks the player's
-   status, computes a points / rebounds / assists projection with a swappable projection
-   model (the v1 statistical baseline), and posts one Discord message per player-game
-   through a webhook.
-3. Each morning, computes projected-vs-actual errors for the previous day's published
-   projections and posts one recap message with the miss per stat and the season-to-date
-   mean absolute error per player.
-4. Stores everything in one SQLite file that persists between runs on a dedicated git
+   status, computes a points / rebounds / assists projection with two swappable projection
+   models, and posts one Discord message per player-game through a webhook. The `full`
+   model (docs/projection-spec.md: expected minutes times per-minute rates, scaled for the
+   opponent and pace) is the one posted; the `baseline` model (the simple weighted-average
+   model) is stored as the benchmark and never posted.
+3. Each morning, computes projected-vs-actual errors for the previous day's projections of
+   both models, records which key teammates played, and posts one recap message with the
+   miss per stat, the season-to-date mean absolute error per player, the benchmark's error
+   next to the posted model's, and the error split by whether a key teammate sat.
+4. A backtest reruns the `full` model on past games with only the data available before
+   each game, tunes the spec's starting values, reports the error with each piece switched
+   off, and fails a model change that makes the error worse.
+5. Stores everything in one SQLite file that persists between runs on a dedicated git
    branch (`bot-data`), and guarantees a post is sent at most once.
 
 There is no long-running process and no server. Merging to `main` is the deploy, because
@@ -47,10 +64,14 @@ the scheduled workflows run from `main`.
 | FR2 Pre-game projection | `jobs/pregame.py`, `projection/`, `messages.py`, `discord/publisher.py`, `.github/workflows/pregame.yml` |
 | FR3 Player status handling | `providers/base.py` `StatusProvider`, `jobs/pregame.py` (fresh status fetch right before posting), `messages.py` (out notice, flag) |
 | FR4 Next-day eval | `jobs/evaluate.py`, `messages.py`, `.github/workflows/morning.yml` |
+| FR4 benchmark error and key-teammate split | `jobs/evaluate.py` (`compute_results` for both models, `benchmark_error_summary`, `teammate_split`), `projection/teammates.py`, `key_teammates` table, `messages.py` eval footer |
 | FR5 Persistence | `storage/` (SQLite schema in section 3), `ops/state_branch.py` |
-| Projection method v1 | `projection/baseline.py`, behind `projection/base.py` `ProjectionModel` |
+| Data: positions and three past seasons | `providers/base.py` `PositionProvider`, `player_positions` table, `jobs/backfill.py`, `jobs/positions.py` (sections 3.2, 4.3, 4.6) |
+| Projection method v1 (docs/projection-spec.md) | `projection/full.py`, `projection/minutes.py`, `projection/context.py`, behind `projection/base.py` `ProjectionModel` (section 4.5) |
+| Simple model kept as benchmark | `projection/baseline.py`, `[model] benchmarks` in config (D16) |
+| Backtesting (spec, testing.md phase 4) | `nba_bot/backtest/`, `.github/workflows/backtest.yml` (section 4.12) |
 | Success metrics (MAE) | `projection_results` table, `jobs/evaluate.py` `season_error_summary` |
-| Data provider swappable | `providers/base.py` `StatsProvider` and `StatusProvider` protocols |
+| Data provider swappable | `providers/base.py` `StatsProvider`, `PositionProvider` and `StatusProvider` protocols |
 | Never sent twice | `posts` table with `post_key` primary key, claim-then-send flow (section 2.4) |
 | Secrets in Actions only | `DISCORD_WEBHOOK_URL` read from the environment, set from a GitHub Actions secret |
 | Zero cost | GitHub Actions, SQLite, Discord webhook, free data sources only |
@@ -78,7 +99,8 @@ at-most-once, repository visibility, and others) are listed in section 7.2.
 
 ```
 pyproject.toml                  package metadata, dependencies, ruff/mypy/pytest/coverage config
-config/bot.toml                 tracked players, posting window, model choice, baseline weights
+config/bot.toml                 tracked players, posting window, model choice, model settings
+config/model_versions.toml      fingerprint of each model version's settings (D21)
 nba_bot/
   __init__.py
   __main__.py                   calls cli.main()
@@ -89,9 +111,10 @@ nba_bot/
   seasons.py                    season string and NBA-date helpers (America/New_York)
   providers/
     __init__.py
-    base.py                     StatsProvider and StatusProvider protocols, ProviderError
+    base.py                     StatsProvider, PositionProvider, StatusProvider protocols, ProviderError
     retry.py                    retry with exponential backoff, request spacing
     nba_api_provider.py         NbaApiStatsProvider: fetch (raw dicts) + pure parse functions
+                                (also implements PositionProvider, D17)
     espn_status_provider.py     EspnStatusProvider (ESPN public injuries JSON, decision D1)
   storage/
     __init__.py
@@ -101,14 +124,26 @@ nba_bot/
   projection/
     __init__.py
     base.py                     ProjectionModel protocol, ProjectionInputs, InsufficientDataError
-    features.py                 build_inputs(): reads the Store, produces ProjectionInputs
-    baseline.py                 BaselineModel (v1 statistical baseline)
-    registry.py                 get_model(name, config)
+    context.py                  team-game totals, position lines, LeagueContext (pure, from game logs)
+    features.py                 build_inputs() reads the Store; assemble_inputs() is pure
+    minutes.py                  project_minutes() for the full model (pure)
+    full.py                     FullModel (docs/projection-spec.md; posted)
+    baseline.py                 BaselineModel (the simple model; benchmark, never posted)
+    teammates.py                pick_key_teammates(), teammates_played() (pure)
+    registry.py                 get_model(name, config), get_models(config)
+  backtest/
+    __init__.py
+    engine.py                   run_backtest(): the full model on past games, as-of data only
+    tune.py                     tune(): coordinate search over the starting values
+    gate.py                     compare_reports(): fails a change that makes the error worse
   jobs/
     __init__.py
     ingest.py                   run_ingest()
+    backfill.py                 run_backfill(): past-season logs and positions, once
+    positions.py                refresh_positions(): current-season positions, daily
     pregame.py                  plan_pregame()
-    evaluate.py                 compute_results(), plan_eval(), season_error_summary()
+    evaluate.py                 compute_results(), plan_eval(), season_error_summary(),
+                                benchmark_error_summary(), teammate_split()
     send.py                     send_claimed()
   messages.py                   pure formatters for pregame, out, and eval messages
   discord/
@@ -128,9 +163,12 @@ tests/
   ci.yml                        the four CI gates, on every pull request
   ship.yml                      merges a feature branch into main on Jordan's /approved comment
   pregame.yml                   every 30 minutes during game hours
-  morning.yml                   daily ingest and eval
+  morning.yml                   daily ingest, positions refresh and eval
   probe.yml                     workflow_dispatch only; runs `probe` against the real sources
+  backfill.yml                  workflow_dispatch only; state pull, backfill, state push
+  backtest.yml                  on every pull request: the backtest gate (section 4.12)
 docs/ops/github-settings.md     one-time repository settings Jordan applies by hand
+docs/ops/backfill.md            running the backfill from Actions or from Jordan's machine
 docs/ops/telemetry.md           starting the local collector; launching sessions with telemetry
 telemetry/
   run_claude.py                 factory launcher: sets telemetry env, execs `claude` (D11)
@@ -145,21 +183,27 @@ Python version: **3.12** (local and in Actions).
 ```
 cli.main
   -> config.load_config
-  -> build_deps (store, providers, publisher, clock, model)
+  -> build_deps (store, providers, clock); jobs that project call registry.get_models
   -> ops.state_branch.pull_state / push_state     (state pull | state push)
   -> jobs.ingest.run_ingest                        (ingest)
+  -> jobs.backfill.run_backfill                    (backfill)
+       -> StatsProvider.get_player_game_logs (past seasons), PositionProvider.get_player_positions
+  -> jobs.positions.refresh_positions              (positions)
   -> jobs.pregame.plan_pregame                     (pregame)
        -> jobs.ingest.run_ingest (freshness guard, max_age 24h)
        -> StatusProvider.get_statuses              (fresh, never cached)
        -> projection.features.build_inputs -> Store
-       -> ProjectionModel.project
+            -> projection.context (team games, LeagueContext) -> assemble_inputs
+       -> published ProjectionModel.project, then each benchmark ProjectionModel.project
        -> messages.format_pregame / format_out
-       -> Store.save_projection, Store.claim_post
+       -> Store.save_projection (every model), Store.claim_post (published only)
   -> jobs.evaluate.plan_eval                       (eval)
-       -> jobs.evaluate.compute_results -> Store
-       -> jobs.evaluate.season_error_summary -> Store
+       -> jobs.evaluate.compute_results -> Store   (both models, key teammates)
+       -> jobs.evaluate.season_error_summary, benchmark_error_summary, teammate_split -> Store
        -> messages.format_eval
        -> Store.claim_post
+  -> backtest.engine.run_backtest / tune.tune / gate.compare_reports   (backtest ...)
+       -> Store (read only) -> projection.context, features.assemble_inputs, FullModel
   -> jobs.send.send_claimed                        (send)
        -> Publisher.send
        -> Store.mark_sent / mark_failed
@@ -170,7 +214,11 @@ Rules that keep the project rules enforceable:
 - Only `providers/` imports `nba_api` or calls any NBA or injury data source. Jobs receive
   providers as arguments typed by the protocols in `providers/base.py`.
 - Only `discord/publisher.py` talks to Discord. Jobs other than `send.py` never send.
-- Only `projection/registry.py` names concrete models. Jobs receive a `ProjectionModel`.
+- Only `projection/registry.py` names concrete models. Jobs receive `ProjectionModel`s.
+  The backtest is the one exception: it builds `FullModel` from a `FullModelConfig`
+  directly, because it varies the settings (section 4.12).
+- Everything inside `projection/` except `features.build_inputs` is pure (no Store, no
+  clock, no I/O), so the live path and the backtest run the same arithmetic.
 - Only the `nba_bot/storage/` package contains SQL or imports `sqlite3`: `migrations.py`
   holds the schema SQL, `sqlite_store.py` holds the queries. Everything else uses the
   `Store` protocol.
@@ -192,8 +240,9 @@ daylight time):
      (defaults 45 and 75 minutes) and whose status is `scheduled`;
    - for each tracked player on either team in such a game, skips the player if
      `pregame:{game_id}:{player_id}` already exists in `posts`; otherwise fetches a fresh
-     status, then either formats an out notice (status `OUT`) or builds inputs, projects,
-     saves the projection, and formats a pregame message with a flag when needed;
+     status, then either formats an out notice (status `OUT`) or builds inputs, projects
+     with the published model, saves that projection, formats a pregame message with a
+     flag when needed, and then projects and saves each benchmark model (D16, D30);
    - inserts each message into `posts` with status `claimed` and this run's id.
 3. `state push` persists the claims. If this push fails, the workflow stops before
    sending.
@@ -205,10 +254,15 @@ daylight time):
 attempt, UTC):
 
 1. `state pull`.
-2. `ingest --force` refreshes schedule, players, game logs, and team stats.
+2. `ingest --force` refreshes schedule, players, game logs, and team stats; then
+   `positions` refreshes the current season's positions if older than 24 hours (D27). A
+   failure of `positions` is logged and does not stop the eval (the step uses
+   `continue-on-error: true`).
 3. `eval --run-id <id> [--final]` for the previous NBA date (America/New_York):
    - computes `projection_results` for every published projection that has no result yet
-     and whose game is final (this also backfills earlier days);
+     and whose game is final and has game logs stored, then for every benchmark projection
+     paired with such a published projection, and records the key teammates of each
+     published player-game (D24) (this also backfills earlier days);
    - if `eval:{date}` already exists in `posts`, does nothing;
    - if there were no sent pregame projections that date, does nothing;
    - if any game from that date is not final yet and this is not the final attempt, does
@@ -221,6 +275,18 @@ Both workflows share the concurrency group `bot-state` with `cancel-in-progress:
 so no two runs ever touch the state at the same time. Both also accept
 `workflow_dispatch` with a `dry_run` boolean input: on a dry run the `send` step uses
 `--dry-run` (prints messages instead of posting) and both `state push` steps are skipped.
+
+**Backfill run** (`backfill.yml`, `workflow_dispatch` only, input `force` boolean; D26):
+`state pull`, `ingest`, `backfill [--force]`, `state push --message "backfill"`, in the
+`bot-state` concurrency group. If stats.nba.com blocks GitHub's runners, Jordan runs the
+same four commands from his own clone (docs/ops/backfill.md). A local run can collide
+with a scheduled run; then `state push` fails its lease and nothing is lost, and he runs
+the four commands again (the backfill skips seasons already stored).
+
+**Backtest gate** (`backtest.yml`, on every `pull_request`; section 4.12, D28): reads the
+database from `bot-data` without pushing, runs the backtest for the pull request's code
+and config and for its base branch's code and config, and fails if the pull request
+makes the error worse. It never writes to `bot-data` and never posts.
 
 ### 2.4 Never sending a post twice
 
@@ -465,7 +531,9 @@ Feature 1 is the exception: it was merged by hand after Jordan's approval. Featu
 | --- | --- | --- |
 | All tables below | `state/nba_bot.sqlite3` on the runner, persisted as the single file in the `bot-data` branch | Yes |
 | Daily backup | `morning.yml` artifact `nba-bot-db-<date>`, 14-day retention | Yes, 14 days |
-| Tracked players, weights, window | `config/bot.toml` on `main` | Yes (code) |
+| Tracked players, model settings, window | `config/bot.toml` on `main` | Yes (code) |
+| Fingerprint of each model version's settings | `config/model_versions.toml` on `main` | Yes (code) |
+| Backtest reports | stdout and a JSON file uploaded as a workflow artifact (30-day retention); never in the database | Yes, 30 days |
 | Discord webhook URL | GitHub Actions secret `DISCORD_WEBHOOK_URL` | Never in the repo or the database |
 
 All timestamps are stored as UTC ISO 8601 strings (`2026-11-28T00:30:00+00:00`). All NBA
@@ -508,7 +576,8 @@ Seasons are stored as `"2026-27"`. Schema version is tracked with `PRAGMA user_v
 
 Index: `(tipoff_utc)`, `(game_date)`.
 
-**`player_game_logs`** (league-wide; extra columns stored for future modeling and v1.1)
+**`player_game_logs`** (league-wide, for the current season and the three past seasons
+(D26); extra columns stored for future modeling and v1.1)
 
 | Field | Type |
 | --- | --- |
@@ -522,7 +591,12 @@ Index: `(tipoff_utc)`, `(game_date)`.
 | minutes | REAL NOT NULL |
 | pts, reb, ast, oreb, dreb, fgm, fga, fg3m, fg3a, ftm, fta, stl, blk, tov, pf, plus_minus | INTEGER NOT NULL |
 
-Primary key `(game_id, player_id)`. Index `(player_id, game_date)`.
+Primary key `(game_id, player_id)`. Index `(player_id, game_date)`. Migration 6 adds the
+index `(season, game_date)` for the league-wide reads of section 4.4.
+
+`minutes` holds whole minutes: `LeagueGameLog` returns `MIN` as an integer (seen in the
+saved fixture). The method allows for this: overtime is found from a team's summed
+minutes with a tolerance (section 4.5), never from an exact 240.
 
 **`team_stats`** (one snapshot per team per ingest date, so any projection can be
 reproduced and backtested later)
@@ -544,6 +618,8 @@ Primary key `(season, team_id, as_of_date)`. A row is never updated or replaced 
 written: the first snapshot of an Eastern date wins, and later ingests on the same date
 leave it unchanged (decision R3). To reproduce a projection, use the latest snapshot with
 `as_of_date <= ` the game's `game_date` and `saved_at <= ` the projection's `created_at`.
+Only the `baseline` benchmark reads `team_stats`. The `full` model computes its pace, net
+rating and opponent measures from `player_game_logs` (D19), so no columns are added here.
 
 **`player_status_snapshots`** (every status fetched before a post)
 
@@ -564,15 +640,17 @@ leave it unchanged (decision R3). To reproduce a projection, use the latest snap
 | projection_id | INTEGER PK AUTOINCREMENT | |
 | game_id | TEXT NOT NULL | |
 | player_id | INTEGER NOT NULL | |
-| model_name | TEXT NOT NULL | `baseline` |
-| model_version | TEXT NOT NULL | e.g. `1.0.0`; bump when weights or formula change |
+| model_name | TEXT NOT NULL | `full` (posted) or `baseline` (benchmark), D16 |
+| model_version | TEXT NOT NULL | e.g. `1.0.0`; bump when a setting or the formula changes (D21) |
 | pts, reb, ast | REAL NOT NULL | |
-| expected_minutes | REAL NOT NULL | |
-| details_json | TEXT NOT NULL | the model's intermediate values (rates, factors, window sizes) |
+| expected_minutes | REAL NOT NULL | the projected minutes after every minutes rule (spec: "stored so the eval can tell a minutes miss from a rate miss") |
+| details_json | TEXT NOT NULL | every rate, factor and adjustment the model applied (section 4.5 lists the `full` keys) |
 | created_at | TEXT NOT NULL | |
 
-Unique `(game_id, player_id, model_name)`. Keyed by model so a future ML model can store
-projections for the same games and be compared in evals. A row is never updated or
+Unique `(game_id, player_id, model_name)`. Keyed by model, so the `full` and `baseline`
+projections of one player-game are two rows, and a future ML model can store its own
+rows and be compared in evals. A benchmark row has no `posts` row; it is paired with the
+published row of the same `(game_id, player_id)` (section 4.4 additions). A row is never updated or
 replaced, so what was posted can always be read back (decision R4). `details_json` is
 `json.dumps(details, sort_keys=True)`.
 
@@ -581,7 +659,7 @@ replaced, so what was posted can always be read back (decision R4). `details_jso
 | Field | Type | Notes |
 | --- | --- | --- |
 | projection_id | INTEGER PK, FK projections | |
-| did_play | INTEGER NOT NULL (0/1) | 0 if the game is final and the player has no log row |
+| did_play | INTEGER NOT NULL (0/1) | 0 if the game is final, the game has log rows stored, and the player has no row with `minutes > 0` (D24) |
 | actual_minutes | REAL NULL | NULL when did_play = 0 |
 | actual_pts, actual_reb, actual_ast | INTEGER NULL | |
 | err_pts, err_reb, err_ast | REAL NULL | signed: actual minus projected |
@@ -616,8 +694,49 @@ row is never deleted.
 
 | Field | Type | Notes |
 | --- | --- | --- |
-| resource | TEXT PK | `schedule:{season}`, `game_logs:{season}`, `team_stats:{season}`, `players:{season}` |
+| resource | TEXT PK | `schedule:{season}`, `game_logs:{season}`, `team_stats:{season}`, `players:{season}`, and from feature 4 `positions:{season}`; the backfill writes `game_logs:{season}` and `positions:{season}` for past seasons |
 | fetched_at | TEXT NOT NULL | last successful fetch |
+
+No schema change: the new resource names are values, not columns.
+
+**`player_positions`** (new; migration 6, feature 4; D17, D18)
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| player_id | INTEGER PK | NBA person id |
+| position_raw | TEXT NOT NULL | as the source gives it, e.g. `F-C` |
+| groups | TEXT NOT NULL | normalized position groups, comma-separated in source order, each `G`, `F` or `C`, no repeats, e.g. `F,C` |
+| season | TEXT NOT NULL | season of the source listing the row came from |
+| updated_at | TEXT NOT NULL | UTC |
+
+A separate table, not a column on `players`, because `players` holds only the current
+season's players (`CommonAllPlayers(is_only_current_season=1)`), while the method needs the
+positions of every player in the three past seasons too, and because `players` is built
+(feature 2). One row per player. A write replaces a row only when the new row's `season`
+is the same as or newer than the stored one, so a past-season backfill never overwrites a
+current listing. Seasons compare correctly as text (`"2025-26" < "2026-27"`).
+
+Migration 6 also creates the index `idx_player_game_logs_season_date ON player_game_logs
+(season, game_date)`.
+
+**`key_teammates`** (new; migration 7, feature 7 `next-day-eval`; D24)
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| game_id | TEXT NOT NULL | |
+| player_id | INTEGER NOT NULL | the tracked player |
+| rank | INTEGER NOT NULL | 1 = most possessions used |
+| teammate_player_id | INTEGER NOT NULL | |
+| played | INTEGER NOT NULL (0/1) | 1 if the teammate has a log row for this game with `minutes > 0` |
+| recorded_at | TEXT NOT NULL | UTC |
+
+Primary key `(game_id, player_id, rank)`. One set per tracked player-game, shared by every
+model (who played does not depend on the model). Written once by `compute_results`
+through `save_key_teammates` (all rows of one player-game in one transaction); never
+updated or replaced.
+
+Migrations 6 and 7 are appended to `MIGRATIONS` in `storage/migrations.py`; migrations 1 to
+5 are not edited (they are built and live on `bot-data`).
 
 ### 3.3 Config file (`config/bot.toml`)
 
@@ -630,15 +749,69 @@ season_type = "Regular Season"         # regular season only (decision D9)
 window_min_minutes = 45
 window_max_minutes = 75
 
-[model]
-published = "baseline"
+[model]                                # D16
+published = "full"                     # the only model whose projections are posted
+benchmarks = ["baseline"]              # stored and evaluated, never posted
 
-[baseline]
+[backfill]                             # D26
+past_seasons = 3                       # seasons before the current one (Jordan, 2026-12-02)
+
+[baseline]                             # the simple model, kept as the benchmark (unchanged)
 version = "1.0.0"
 window_weights = { last5 = 0.5, last15 = 0.3, season = 0.2 }
 back_to_back_minutes_factor = 0.96
 defense_shrink = 0.5      # 0 ignores opponent defense, 1 applies it fully
 pace_shrink = 1.0
+
+# The full model. Every value is a starting value from docs/projection-spec.md
+# ("Starting Values") unless the comment says "proposed" (the spec gives no number; D21).
+# Changing any value below bumps full.version (D21).
+[full]
+version = "1.0.0"
+pieces = { blowout_risk = true, shot_volume = true, position_defense = true, pace = true }
+
+[full.minutes]
+window_weights = { last5 = 0.50, last15 = 0.30, season = 0.20 }
+regulation_minutes = 48.0              # an overtime game is scaled to 48 minutes of game time
+reduced_game_weight = 0.5              # early exit or blowout game in the window: half weight
+blowout_game_margin = 20               # a game counts as a blowout at a final margin of 20+
+early_exit_share = 0.60                # a game counts as an early exit under 60% of usual minutes
+back_to_back_factor = 0.96             # second night of a back-to-back
+injury_return_min_missed = 3           # injury return applies after 3+ games missed in a row
+injury_return_first_game_factor = 0.85 # first game back: baseline x 0.85
+injury_return_step_games = 2           # the next two games back ...
+injury_return_step_share = 0.5         # ... go halfway from last game's minutes to the baseline
+
+[full.blowout_risk]
+home_court_points = 2.0
+no_change_below_margin = 10.0
+trim_minutes_per_point = 0.3
+max_trim_minutes = 3.0
+
+[full.rates]
+reb_ast_weights = { last5 = 0.25, last15 = 0.35, season = 0.40 }
+shot_weights = { last5 = 0.35, last15 = 0.35, season = 0.30 }
+last_season_phase_out_games = 20       # last season's rate mixed in, phased out over 20 games
+
+[full.percentages]
+# Two-point and three-point: this season and the three before it, weighted by attempts,
+# older seasons counting less. Weights in order: this season, 1, 2 and 3 seasons back.
+fg_season_weights = [1.0, 0.75, 0.5, 0.25]   # proposed: the spec gives no decay (D21)
+# Free throw: all stored seasons, weighted by attempts (no decay).
+ft_season_weights = [1.0, 1.0, 1.0, 1.0]
+
+[full.opponent]
+factor_share = 0.5                     # share of each factor applied
+max_change = 0.15                      # largest change from one factor
+position_weight = 0.5                  # position number / team number = 50% / 50%
+early_season_prior_games = 10          # proposed: pull toward league average (D21)
+
+[full.pace]
+recent_games = 15                      # recent window for team pace
+recent_weight = 0.5                    # proposed: blend of season and recent pace (D21)
+
+[full.teammates]
+key_count = 3                          # top 3 by usage and minutes (D24)
 
 [[players]]
 id = 1629029
@@ -651,6 +824,49 @@ status_names = ["Luka Doncic", "Luka Dončić"]   # names used to match the stat
 Player ids are verified against the saved `commonallplayers` fixture in feature 3. Team
 membership is never configured; it is read from the `players` table, because the PRD's
 team list can go stale with trades.
+
+**Validation of the new tables** (`load_config`, D21). Every key above is required; a
+missing one raises `ConfigError("missing config key: full.minutes.back_to_back_factor")`
+and so on, like the existing keys. Then, each failure a `ConfigError` naming the key:
+
+- `model.published` is a non-empty string; `model.benchmarks` is a list of distinct
+  non-empty strings that does not contain `published` (an empty list is allowed).
+  Whether a name is a registered model is checked by `registry.get_models` (4.5), because
+  `config.py` must not import `projection/`.
+- `backfill.past_seasons` is an int from 0 to 3. The upper bound is the number of past
+  seasons the percentage weights cover.
+- `full.version` is a non-empty string. `full.pieces` has exactly the four keys shown,
+  each a bool.
+- Each `window_weights`, `reb_ast_weights` and `shot_weights` has exactly `last5`,
+  `last15`, `season`, each `>= 0`, summing to 1.0 within 1e-9 (the existing baseline rule).
+- Factors in (0, 1]: `back_to_back_factor`, `injury_return_first_game_factor`,
+  `reduced_game_weight`. Shares in [0, 1]: `injury_return_step_share`, `factor_share`,
+  `position_weight`, `recent_weight`. `early_exit_share` in (0, 1). `max_change` in [0, 1).
+- Positive: `regulation_minutes`. Non-negative: `home_court_points`,
+  `no_change_below_margin`, `trim_minutes_per_point`, `max_trim_minutes`.
+- Ints `>= 1`: `blowout_game_margin`, `injury_return_min_missed`, `recent_games`,
+  `key_count`, `last_season_phase_out_games`. Ints `>= 0`: `injury_return_step_games`,
+  `early_season_prior_games`. A bool is not accepted where an int or float is required.
+- `fg_season_weights` and `ft_season_weights`: exactly 4 numbers, each `>= 0`, the first
+  `> 0`.
+
+**Version bump rule** (D21). `config/model_versions.toml` records, for each model table
+(`full`, `baseline`), the fingerprint of every version that was ever used:
+
+```toml
+[full]
+"1.0.0" = "<sha256 hex>"
+[baseline]
+"1.0.0" = "<sha256 hex>"
+```
+
+The fingerprint is `sha256` of `json.dumps(table_without_version, sort_keys=True,
+separators=(",", ":"))` over the raw TOML table (`[full]` with its sub-tables, or
+`[baseline]`), so it does not depend on the dataclasses. A test (and the backtest gate,
+4.12) calls `config.check_model_versions` and fails if the current version of either
+table is missing from the file or recorded with a different fingerprint. So a changed
+value without a new version fails CI, and the pull request that tunes values adds one
+line with the new version. Existing lines are never edited; the reviewer checks this.
 
 Environment variables: `DISCORD_WEBHOOK_URL` (required for `send` unless `--dry-run`),
 `BOT_DB_PATH` (default `state/nba_bot.sqlite3`), `BOT_CONFIG_PATH` (default
@@ -720,8 +936,27 @@ class Projection:            # lives here, not in projection/base.py (decision R
 ```
 
 `Projection` is in `domain.py` because both `storage/` (feature 2) and `projection/`
-(feature 4) use it, and `storage/` must not import from `projection/`. It is added to
+(feature 5) use it, and `storage/` must not import from `projection/`. It is added to
 `domain.py` by the feature 2 ticket that stores projections.
+
+**Additions** (additive: new types appended to `domain.py`; no existing type changes).
+Positions in feature 4, key teammates in feature 7:
+
+```python
+class PositionGroup(StrEnum):
+    GUARD = "G"; FORWARD = "F"; CENTER = "C"
+
+@dataclass(frozen=True)
+class PlayerPosition:
+    player_id: int; position_raw: str; groups: tuple[PositionGroup, ...]; season: str
+    # groups: non-empty, in source order, no repeats (D18)
+
+@dataclass(frozen=True)
+class KeyTeammate:
+    rank: int; player_id: int; played: bool
+```
+
+`Projection.details` stays `Mapping[str, float]`; flags are stored as `0.0` or `1.0`.
 
 ### 4.2 Clock and seasons
 
@@ -737,6 +972,9 @@ class FixedClock:
 # nba_bot/seasons.py
 def nba_date(moment: datetime, league_tz: ZoneInfo) -> date: ...
 def season_for(day: date) -> str: ...          # Oct-Dec of 2026 and Jan-Sep of 2027 -> "2026-27"
+def previous_seasons(season: str, count: int) -> list[str]: ...
+# added in feature 4 (additive): newest first, "2026-27", 3 -> ["2025-26", "2024-25", "2023-24"];
+# count 0 -> []; a malformed season string -> ValueError
 ```
 
 ### 4.3 Data providers (`nba_bot/providers/base.py`)
@@ -945,6 +1183,71 @@ raises `ProviderError`; with a `FixedClock`, every entry's `fetched_at` equals t
 time and `source == "espn"`; a fixture copy listing one player as `Questionable` and again
 as `Out` gives `OUT` with the `Out` entry's `detail`.
 
+**Positions and past seasons** (feature 4; D17, D18, D26). All additive.
+
+`StatsProvider` is **not changed**: `get_player_game_logs(season, season_type)` already
+takes any season, so the backfill calls it for past seasons unchanged. Positions get a new
+protocol of their own, so the built `StatsProvider` (and the tests that pin its exact
+method set) stay as they are, and a paid source can supply positions separately:
+
+```python
+# providers/base.py (added)
+class PositionProvider(Protocol):
+    def get_player_positions(self, season: str) -> list[PlayerPosition]: ...
+    # Every player the source lists for that season whose position parses (D18).
+    # Raises only ProviderError, under the same R21 rules as StatsProvider methods.
+```
+
+`NbaApiStatsProvider` implements it with two added methods and one pure parse function:
+
+```python
+    def fetch_player_positions(self, season: str) -> dict[str, Any]: ...   # one call, spaced and retried like _fetch
+    def get_player_positions(self, season: str) -> list[PlayerPosition]: ...
+
+def parse_player_positions(raw: Mapping[str, Any], season: str) -> list[PlayerPosition]: ...
+def parse_position(text: str) -> tuple[PositionGroup, ...]: ...   # () if it cannot be read
+```
+
+**Source** (D17). None of the saved payloads holds a player position:
+`common_all_players.json` (headers `PERSON_ID` to `OTHERLEAGUE_EXPERIENCE_CH`),
+`league_game_log_players.json`, `schedule_league_v2.json` and both team-stats files have
+no position field (the team-stats files carry only a `PlayerPosition` request parameter,
+`null`). So no endpoint the bot already calls gives one. The candidate is nba_api's
+`PlayerIndex` endpoint (`nba_api.stats.endpoints.PlayerIndex(season=..., league_id="00")`),
+one call per season for every listed player, with a `POSITION` column. It is unconfirmed:
+the probe must verify it (7.3 item 3). The fallback, if `PlayerIndex` is missing, has no
+`POSITION`, or does not list past seasons' players, is `CommonTeamRoster(team_id, season)`
+(30 calls per season, `POSITION` column); choosing it sends the parse ticket back to the
+TPM, since the call count and spacing change.
+
+**Parse rules** (`parse_player_positions`):
+
+1. Reads the result set named `PlayerIndex` by header name: `PERSON_ID` and `POSITION`.
+   A missing result set or header, or a null or non-int `PERSON_ID`, is a malformed
+   response (R21: `ProviderError` chained from the `KeyError` or `TypeError`, not retried).
+   The probe confirms the result-set and header names; a different name sends the ticket
+   back to the TPM.
+2. `parse_position(text)`: split on `-`; each part, stripped and case-folded, maps `g` and
+   `guard` to `G`, `f` and `forward` to `F`, `c` and `center` to `C`; repeats are dropped,
+   source order kept. So `"F-C"` gives `(F, C)`, `"Guard-Forward"` gives `(G, F)`, `"C"`
+   gives `(C,)`. An empty or null text, or any part that does not map, gives `()`.
+3. A row whose position gives `()` is skipped. One WARNING per call gives the count of
+   skipped rows (not one per row; many inactive players have no position).
+4. A `PERSON_ID` listed twice: the first row wins.
+
+**Two positions** (D18). A player listed at two positions belongs to both groups with
+equal weight: his position factor is the mean of the factors of his groups, and his stat
+line counts half to each group when a defense is measured by position (4.5). A player with
+no stored position counts in team numbers but not in any position group, and when the
+projected player has none, only the team number is used.
+
+**Probe** (additive change to `_run_probe`). Two new steps after `get_team_stats`:
+`get_player_positions` for the current season and for the oldest backfill season
+(`previous_seasons(season, config.backfill_past_seasons)[-1]`), each saving its raw
+response (`nba_api/player_index.json` and `nba_api/player_index_<season>.json`) and
+printing, besides the row count and fields, the distinct `POSITION` texts with counts and
+how many rows parse to `()`. Jordan reads that output to settle 7.3 item 3.
+
 ### 4.4 Storage (`nba_bot/storage/base.py`)
 
 ```python
@@ -1117,22 +1420,105 @@ Posts:
 `season_results` only includes published projections, so the published error averages
 match what users saw.
 
+**Store additions** (additive: new methods on the existing `Store` protocol and on
+`SqliteStore`; no existing method changes its signature or behaviour). They are listed in
+a separate block, not in the `Store` block above, on purpose: the validator test
+`tests/functional/test_store_results_queries_criteria.py` criterion 11 parses that block
+and pins it to exactly 29 methods. The first ticket that adds a method (feature 4) has the
+validator replace that parsing with a literal name-to-signature table that includes the
+new methods (the warnings row core/10 already proposes this), and changes the exact-count
+checks of the `Store` members (warnings row core/07) to subset checks.
+
+```python
+# Added to Store in feature 4 (positions, league-wide reads)
+def upsert_player_positions(self, positions: Sequence[PlayerPosition], at: datetime) -> None: ...
+def player_positions(self) -> dict[int, PlayerPosition]: ...
+def league_logs_before(self, season: str, before: date) -> list[PlayerGameLog]: ...
+    # every player's logs of that season with game_date < before,
+    # ORDER BY game_date, game_id, player_id
+def team_logs_before(self, team_id: int, season: str, before: date) -> list[PlayerGameLog]: ...
+    # logs with that team_id, that season, game_date < before,
+    # ORDER BY game_date DESC, game_id DESC, player_id
+def game_logs(self, game_id: str) -> list[PlayerGameLog]: ...
+    # ORDER BY team_id, player_id; [] if none stored
+
+# Added to Store in feature 7 (next-day eval)
+def save_key_teammates(self, game_id: str, player_id: int,
+                       teammates: Sequence[KeyTeammate], at: datetime) -> None: ...
+def get_key_teammates(self, game_id: str, player_id: int) -> list[KeyTeammate] | None: ...
+    # ORDER BY rank; None if never recorded
+def benchmark_projections_missing_results(self, model_name: str,
+                                          published_model: str) -> list[StoredProjection]: ...
+def benchmark_season_results(self, season: str, model_name: str, published_model: str,
+                             player_id: int, through: date) -> list[ProjectionResult]: ...
+```
+
+Behaviour (the general rules above, R15, R16 and R18, apply to every new method):
+
+- `upsert_player_positions(positions, at)`: for each position, inserts, or replaces the
+  stored row only if `position.season >= stored.season` (text comparison); `groups` is
+  stored as the group values joined with `,`. An empty `groups` raises `ValueError` before
+  any SQL. One transaction per call.
+- `player_positions()`: every stored row, keyed by `player_id`, `groups` parsed back in
+  stored order.
+- `league_logs_before`, `team_logs_before`, `game_logs`: read only, in the stated order,
+  including rows with `minutes == 0` (callers filter).
+- `save_key_teammates(game_id, player_id, teammates, at)`: `teammates` must be non-empty,
+  with ranks exactly `1..len(teammates)` and distinct `player_id`s, else `ValueError`.
+  Raises `StoreConflictError` if any row exists for `(game_id, player_id)`; nothing is
+  written. All rows in one transaction.
+- `benchmark_projections_missing_results(model_name, published_model)`: projections of
+  `model_name` for which a **published** projection of `published_model` exists with the
+  same `(game_id, player_id)`, whose game is `final`, that have no `projection_results`
+  row; ordered by the game's `tipoff_utc`, then `projection_id`. `model_name ==
+  published_model` raises `ValueError`.
+- `benchmark_season_results(season, model_name, published_model, player_id, through)`: the
+  same as `season_results`, but for `model_name` rows paired with a published
+  `published_model` row (the pairing rule above); includes `did_play = False` results.
+  `model_name == published_model` raises `ValueError`.
+
+So a benchmark is evaluated on exactly the player-games that were posted, and never on a
+game where the player was announced out (no published row exists then).
+
 ### 4.5 Projection (`nba_bot/projection/`)
+
+The method is docs/projection-spec.md. Two models implement `ProjectionModel` (D16):
+
+| `model_name` | Class | Settings | Posted | Role |
+| --- | --- | --- | --- | --- |
+| `full` | `FullModel` (`full.py`, `minutes.py`) | `[full]` | yes | the spec's method |
+| `baseline` | `BaselineModel` (`baseline.py`) | `[baseline]` | never | benchmark: the simple model, formula unchanged |
+
+Nothing of `projection/` is built yet (it was feature 4 and is now feature 5), so every
+signature below is new.
 
 ```python
 # base.py
 @dataclass(frozen=True)
-class LeagueAverages:
+class LeagueAverages:            # baseline benchmark only: mean of one team_stats snapshot
     pace: float; opp_pts_per100: float; opp_reb_per100: float; opp_ast_per100: float
 
 @dataclass(frozen=True)
-class ProjectionInputs:
-    player_id: int; game: ScheduledGame; team_id: int; opponent_team_id: int
-    prior_logs: tuple[PlayerGameLog, ...]        # same season, before game_date, minutes > 0, newest first
+class ProjectionInputs:          # one set per player-game, read by every model
+    player_id: int; game: ScheduledGame; team_id: int; opponent_team_id: int; is_home: bool
+    prior_logs: tuple[PlayerGameLog, ...]
+        # this season, game_date < game.game_date, minutes > 0, newest first
+        # (game_date DESC, game_id DESC)
+    past_season_logs: tuple[tuple[str, tuple[PlayerGameLog, ...]], ...]
+        # one (season, logs) per season of previous_seasons(game.season, past_seasons),
+        # newest season first; logs with minutes > 0, newest first; () if none stored
+    played_games: Mapping[str, TeamGame]
+        # game_id -> the TeamGame of (game_id, log.team_id) for each log in prior_logs
+        # that has one
+    team_schedule: tuple[TeamGame, ...]
+        # team_id's games this season before game.game_date, newest first
+    position: PlayerPosition | None
+    league: LeagueContext | None     # None when no complete team game is stored this season
+    is_back_to_back: bool
+    # read only by the baseline benchmark (unchanged from the first design)
     team_stats: TeamSeasonStats | None
     opponent_stats: TeamSeasonStats | None
     league_averages: LeagueAverages | None
-    is_back_to_back: bool                        # store.team_played_on(team_id, game_date - 1 day)
 
 # Projection is defined in nba_bot/domain.py (section 4.1, decision R7) and imported here.
 
@@ -1143,17 +1529,308 @@ class ProjectionModel(Protocol):
     version: str
     def project(self, inputs: ProjectionInputs) -> Projection: ...   # pure, no I/O
 
+# context.py (pure; feature 5)
+class OpponentPiece(StrEnum):
+    FG3A = "fg3a"; FG2_PCT = "fg2_pct"; FTA = "fta"; REB = "reb"; AST = "ast"; PTS = "pts"
+    # PTS is used only when the shot_volume piece is switched off (backtest, 4.12)
+
+@dataclass(frozen=True)
+class BoxTotals:                 # one team's summed box score in one game
+    minutes: float; pts: int; fgm: int; fga: int; fg3m: int; fg3a: int; ftm: int; fta: int
+    oreb: int; dreb: int; reb: int; ast: int; tov: int; pf: int
+
+@dataclass(frozen=True)
+class TeamGame:
+    game_id: str; season: str; game_date: date; team_id: int; opponent_team_id: int
+    is_home: bool; own: BoxTotals; opp: BoxTotals
+    overtime_periods: int; game_minutes: float; possessions: float
+    margin: int                  # own.pts - opp.pts
+
+@dataclass(frozen=True)
+class PositionLine:              # what one defense allowed one position group in one game
+    game_id: str; game_date: date; defense_team_id: int; group: PositionGroup
+    fg2m: float; fg2a: float; fg3a: float; fta: float; reb: float; ast: float; pts: float
+
+@dataclass(frozen=True)
+class TeamProfile:
+    team_id: int; games: int
+    pace_season: float; pace_recent: float; net_rating: float
+    allowed: Mapping[OpponentPiece, float]
+    allowed_by_group: Mapping[PositionGroup, Mapping[OpponentPiece, float]]
+
+@dataclass(frozen=True)
+class LeagueContext:
+    teams: Mapping[int, TeamProfile]
+    pace: float
+    allowed: Mapping[OpponentPiece, float]
+    allowed_by_group: Mapping[PositionGroup, Mapping[OpponentPiece, float]]
+
+def team_games_from_logs(logs: Iterable[PlayerGameLog]) -> list[TeamGame]: ...
+def position_lines_from_logs(logs: Iterable[PlayerGameLog],
+                             positions: Mapping[int, PlayerPosition]) -> list[PositionLine]: ...
+def build_league_context(team_games: Sequence[TeamGame], position_lines: Sequence[PositionLine],
+                         recent_games: int) -> LeagueContext | None: ...
+
 # features.py
-def build_inputs(store: Store, player_id: int, team_id: int, game: ScheduledGame) -> ProjectionInputs: ...
+def build_inputs(store: Store, config: BotConfig, player_id: int, team_id: int,
+                 game: ScheduledGame) -> ProjectionInputs: ...           # reads the Store
+def assemble_inputs(player_id: int, team_id: int, game: ScheduledGame, *,
+                    season_logs: Sequence[PlayerGameLog],
+                    past_season_logs: Sequence[tuple[str, Sequence[PlayerGameLog]]],
+                    team_games: Sequence[TeamGame],
+                    league: LeagueContext | None,
+                    position: PlayerPosition | None,
+                    is_back_to_back: bool,
+                    team_stats: TeamSeasonStats | None,
+                    opponent_stats: TeamSeasonStats | None,
+                    league_averages: LeagueAverages | None) -> ProjectionInputs: ...   # pure
+
+# minutes.py
+@dataclass(frozen=True)
+class MinutesProjection: minutes: float; details: Mapping[str, float]
+def project_minutes(inputs: ProjectionInputs, cfg: FullModelConfig) -> MinutesProjection: ...
+
+# full.py
+class FullModel:                 # name = "full", version = cfg.version
+    def __init__(self, cfg: FullModelConfig) -> None: ...
+    def project(self, inputs: ProjectionInputs) -> Projection: ...
+
+# baseline.py
+class BaselineModel:             # name = "baseline", version = cfg.version
+    def __init__(self, cfg: BaselineConfig) -> None: ...
+    def project(self, inputs: ProjectionInputs) -> Projection: ...
 
 # registry.py
-def get_model(name: str, config: BotConfig) -> ProjectionModel: ...  # unknown name -> ValueError
+MODEL_NAMES: Final = ("full", "baseline")
+def get_model(name: str, config: BotConfig) -> ProjectionModel: ...
+    # unknown name -> ConfigError (the CLI maps it to exit 2, like a bad config file)
+def get_models(config: BotConfig) -> tuple[ProjectionModel, tuple[ProjectionModel, ...]]: ...
+    # (published model, benchmark models in config order)
 ```
 
 A future ML model implements `ProjectionModel`, registers a new name in `registry.py`, and
-stores its rows under its own `model_name`. Nothing in `jobs/` changes.
+stores its rows under its own `model_name`; it becomes posted or a benchmark by editing
+`[model]` in config. Nothing in `jobs/` changes.
 
-**Baseline formula** (`baseline.py`, `BaselineModel(weights, b2b_factor, defense_shrink, pace_shrink, version)`):
+**Which model is posted** (D16). `[model] published` names the one posted model and
+`[model] benchmarks` the ones only stored and evaluated. The pregame command calls
+`registry.get_models(config)` once and passes both to `plan_pregame` (4.6). Switching the
+posted model is a one-line config change, and the previous one can stay as a benchmark.
+
+**`build_inputs`** (live path) reads, for `season = game.season` and
+`before = game.game_date`:
+
+1. `store.player_logs_before(player_id, season, before)` and, for each season of
+   `previous_seasons(season, config.backfill_past_seasons)`,
+   `store.player_logs_before(player_id, s, before)`.
+2. `store.league_logs_before(season, before)`, `store.player_positions()`; from them
+   `team_games_from_logs`, `position_lines_from_logs`, and
+   `build_league_context(team_games, lines, config.full.pace_recent_games)`.
+3. `is_back_to_back = store.team_played_on(team_id, before - 1 day)` (R2, unchanged).
+4. For the benchmark: `store.team_stats_as_of(season, before)`; `team_stats` and
+   `opponent_stats` are the two teams' rows (`None` if absent), and `league_averages` the
+   mean of every row of that snapshot (`None` if the snapshot is empty).
+5. Then `assemble_inputs(...)` with these values.
+
+Reading the season's league logs costs one query of up to about 26,000 rows per player
+projected; a run projects at most six players, so no cache is designed. The backtest
+(4.12) does not call `build_inputs`; it builds the same arguments from logs in memory and
+calls `assemble_inputs`, so both paths share every rule below.
+
+**`assemble_inputs`** (pure): `team_id` must be `game.home_team_id` or
+`game.away_team_id`, else `ValueError`; `opponent_team_id` is the other one and `is_home`
+is `team_id == game.home_team_id`. It filters `minutes > 0` and sorts as the field
+comments above say, keeps only logs with `game_date < game.game_date` (so a caller passing
+later rows cannot leak them), and fills `played_games` and `team_schedule` from
+`team_games` (also filtered to `game_date < game.game_date`).
+
+**Team games** (`team_games_from_logs`, D19). Logs are summed per `(game_id, team_id)`
+into `BoxTotals` (`minutes` summed as float). A `game_id` with exactly two teams gives two
+`TeamGame`s, each with the other's totals as `opp`; a `game_id` with one team (a partly
+stored game) is dropped, and one WARNING per call gives the count. Then:
+
+- `overtime_periods = max(0, round((own.minutes - 240) / 25))`: five players times 48
+  minutes is 240, and each overtime adds 25. `round` absorbs the whole-minute rounding of
+  `MIN`. `game_minutes = 48 + 5 * overtime_periods`. These four NBA constants are module
+  constants, not settings.
+- `possessions`: each side's estimate is `fga - oreb + tov + 0.44 * fta`; the game's
+  `possessions` is the mean of the two sides, the same value on both `TeamGame`s.
+- `margin = own.pts - opp.pts`.
+- Ordered by `game_date`, `game_id`, `team_id`.
+
+**Position lines** (`position_lines_from_logs`, D18). For each log with `minutes > 0`
+whose player has a stored position: for each of his `groups`, with weight
+`w = 1 / len(groups)`, add `w * (fgm - fg3m, fga - fg3a, fg3a, fta, reb, ast, pts)` to
+the line `(game_id, defense_team_id = log.opponent_team_id, group)`. Logs of players with
+no position are left out of position lines (they still count in team games). Ordered by
+`game_date`, `game_id`, `defense_team_id`, then group in the order G, F, C.
+
+**League context** (`build_league_context`). The caller passes only items of one season
+before the projected game. Empty `team_games` gives `None`. For each team `T` with
+`games = n >= 1` team games, with `P_T` its summed `possessions` and `M_T` its summed
+`game_minutes`:
+
+- `pace_season = 48 * P_T / M_T`; `pace_recent` is the same over `T`'s last
+  `recent_games` team games (by `game_date`, `game_id`), or all of them if fewer.
+- `net_rating = 100 * sum(margin) / P_T`.
+- `allowed[P]` for `FG3A`, `FTA`, `REB`, `AST`, `PTS` is `100 * sum(opp.x) / P_T` (per 100
+  possessions); `allowed[FG2_PCT] = sum(opp.fgm - opp.fg3m) / sum(opp.fga - opp.fg3a)`.
+- `allowed_by_group[g][P]`: the same formulas over the position lines with
+  `defense_team_id == T` and that group, with the same `P_T` as denominator; `FG2_PCT` is
+  `sum(fg2m) / sum(fg2a)`.
+- League values pool every team game: `pace = 48 * sum(P) / sum(M)`, `allowed[P] =
+  100 * sum(opp.x) / sum(P)`, `allowed[FG2_PCT]` the pooled ratio, and `allowed_by_group`
+  pooled the same way with `sum(P)` over all team games as denominator.
+- A value whose denominator is 0 is left out of its mapping (the model treats it as
+  missing). The league net rating is 0 by construction and not stored.
+
+Opponent measures per piece (D20):
+
+| Piece (spec) | Measure (`OpponentPiece`) | Scales |
+| --- | --- | --- |
+| Three-point attempts | `FG3A`: opponents' 3PA per 100 possessions | his 3PA per minute |
+| Two-point percentage | `FG2_PCT`: opponents' two-point percentage | his 2P% |
+| Free throw attempts ("how often the opponent fouls") | `FTA`: opponents' FTA per 100 possessions | his FTA per minute |
+| Rebounds ("misses available, and how well the opponent rebounds") | `REB`: opponents' rebounds per 100 possessions | his rebounds per minute |
+| Assists | `AST`: opponents' assists per 100 possessions | his assists per minute |
+
+Two-point attempts, three-point percentage and free throw percentage get no opponent
+factor (the spec's table names none).
+
+**Full model formula** (`FullModel.project`, settings `cfg = config.full`, names as in
+section 4.11). Let `L = inputs.prior_logs`. If `L` is empty, raise
+`InsufficientDataError` (D8 still holds: no post without a game this season). All
+arithmetic is plain Python floats.
+
+*Step 1, minutes* (`project_minutes`, D22). For each log `i` in `L`, `tg_i =
+played_games.get(game_id)`:
+
+1. `scaled_i = minutes_i * cfg.regulation_minutes / tg_i.game_minutes` (or `minutes_i`
+   when `tg_i` is missing).
+2. `usual = mean(scaled_i over all of L)`.
+3. `w_i = cfg.reduced_game_weight` if `tg_i` exists and `abs(tg_i.margin) >=
+   cfg.blowout_game_margin`, or if `scaled_i < cfg.early_exit_share * usual`; otherwise
+   `1.0` (half weight, never a quarter, when both apply).
+4. For windows `W5` (first 5 of `L`), `W15` (first 15), `WS` (all; a short window uses
+   what exists): `M(W) = sum(w_i * scaled_i) / sum(w_i)`.
+   `baseline = w.last5 * M(W5) + w.last15 * M(W15) + w.season * M(WS)` with
+   `w = cfg.minutes_weights`.
+5. **Injury return.** If `L[0].team_id != inputs.team_id` (his last game was for another
+   team), stage 0. Otherwise walk `team_schedule` from the newest game: `p` = the number
+   of leading games he played (a game is played if its `game_id` is in `L`), then `k` =
+   the number of consecutive games he missed right after (older than) those. With
+   `k >= cfg.injury_return_min_missed`:
+   - `p == 0` (this is his first game back): stage 1,
+     `m = baseline * cfg.injury_return_first_game_factor`;
+   - `1 <= p <= cfg.injury_return_step_games`: stage `p + 1`,
+     `m = s0 + cfg.injury_return_step_share * (baseline - s0)` with `s0 = scaled` of
+     `L[0]` (last game's minutes);
+   - otherwise stage 0, `m = baseline`.
+   With `k` below the threshold, stage 0, `m = baseline`. Because `team_schedule` holds
+   this season only, a streak never spans seasons.
+6. **Back-to-back.** If `is_back_to_back`, `m *= cfg.back_to_back_factor`.
+7. **Blowout risk** (piece `blowout_risk`). If `league` is not `None` and both teams are
+   in `league.teams`: shrink each net rating toward the league's 0,
+   `nr_x = n_x * net_rating_x / (n_x + k)` with `n_x` the team's `games` and
+   `k = cfg.early_season_prior_games`; `margin = nr_team - nr_opp +
+   (cfg.home_court_points if is_home else -cfg.home_court_points)`; `excess =
+   abs(margin) - cfg.no_change_below_margin`; `trim = min(cfg.max_trim_minutes,
+   cfg.trim_minutes_per_point * excess)` if `excess > 0`, else `0`; `m -= trim`. The net
+   rating difference per 100 possessions stands in for the point margin (D22). Both
+   directions trim, as the spec says.
+8. `m = max(m, 0.0)`. This is `expected_minutes`.
+
+The spec lists back-to-back before injury return. The design applies the injury rule to
+the baseline first and the back-to-back factor after it, because the spec defines both
+injury values from the baseline; for the first game back the two orders give the same
+number.
+
+*Step 2, per-minute rates.* For each stat `s` in `reb`, `ast`, `fg2a = fga - fg3a`,
+`fg3a`, `fta` (and `pts`, used only with `shot_volume` off), `r_W(s) = sum(s) /
+sum(minutes)` over `W5`, `W15`, `WS` (raw minutes; a per-minute rate needs no overtime
+scaling), blended with `cfg.reb_ast_weights` for `reb`, `ast` and `cfg.shot_weights` for
+`fg2a`, `fg3a`, `fta`, `pts`. **Last season** (D23): if the newest entry of
+`past_season_logs` is `previous_seasons(season, 1)[0]` and has logs, `prev(s) = sum(s) /
+sum(minutes)` over all of them, `share = max(0, (N - len(L)) / N)` with
+`N = cfg.last_season_phase_out_games`, and `rate(s) = share * prev(s) + (1 - share) *
+blend(s)`; otherwise `share = 0`. This applies to every rate above.
+
+*Step 3, shooting percentages.* Seasons `i = 0..3` are this season (`L`) and the seasons
+of `past_season_logs` in order (a missing one contributes nothing). With `a_i` =
+`cfg.fg_season_weights[i]`: `pct_fg2 = sum(a_i * fg2m_i) / sum(a_i * fg2a_i)` and
+`pct_fg3` the same with threes, where `fg2m_i`, `fg2a_i` are that season's summed makes
+and attempts; summing makes and attempts weights each season by its attempts.
+`pct_ft = sum(b_i * ftm_i) / sum(b_i * fta_i)` with `b = cfg.ft_season_weights`. A zero
+denominator gives `0.0`. Recent games get no extra weight.
+
+*Step 4, opponent factors* (D19, D20). For each piece `P` of the table above (and `PTS`
+with `shot_volume` off), with `O = league.teams[opponent_team_id]`, `n = O.games`,
+`k = cfg.early_season_prior_games`:
+
+1. `shrink(v, lg) = (n * v + k * lg) / (n + k)` (pulls early-season numbers toward the
+   league average).
+2. `raw_team = shrink(O.allowed[P], league.allowed[P]) / league.allowed[P]`.
+3. If the `position_defense` piece is on and `inputs.position` is not `None`: for each
+   group `g` of his position with both values present, `raw_g =
+   shrink(O.allowed_by_group[g][P], league.allowed_by_group[g][P]) /
+   league.allowed_by_group[g][P]`; `raw_pos` is the mean of the `raw_g` (D18); `raw =
+   cfg.position_weight * raw_pos + (1 - cfg.position_weight) * raw_team`. If no group has
+   values, or the piece is off, or he has no position, `raw = raw_team`.
+4. `factor = clamp(1 + cfg.factor_share * (raw - 1), 1 - cfg.max_change,
+   1 + cfg.max_change)`.
+5. If `league` is `None`, `O` is missing, or a needed value is missing or 0, the factor is
+   `1.0` and `opp_missing_<piece>` is `1.0`.
+
+*Step 5, pace* (piece `pace`; the spec's formula, which replaces the first design's
+average). With `T`, `O` the two teams' profiles and `rw = cfg.pace_recent_weight`:
+`blend_x = (1 - rw) * x.pace_season + rw * x.pace_recent`, then
+`pace_x = shrink(blend_x, league.pace)` with that team's `games`.
+`game_pace = pace_T + pace_O - league.pace`; `pace_factor = game_pace / pace_T`. If the
+piece is off, `league` is `None`, or a team is missing, `pace_factor = 1.0`. The factor
+scales shot attempts, rebounds and assists, never percentages.
+
+*Step 6, multiply through*:
+
+```
+v2  = m * rate(fg2a) * pace_factor
+v3  = m * rate(fg3a) * factor(FG3A) * pace_factor
+vft = m * rate(fta)  * factor(FTA)  * pace_factor
+pct_fg2_adj = min(1.0, pct_fg2 * factor(FG2_PCT))
+pts = 2 * v2 * pct_fg2_adj + 3 * v3 * pct_fg3 + vft * pct_ft     # shot_volume on
+pts = m * rate(pts) * factor(PTS) * pace_factor                   # shot_volume off
+reb = m * rate(reb) * factor(REB) * pace_factor
+ast = m * rate(ast) * factor(AST) * pace_factor
+```
+
+Stored unrounded; messages round to one decimal.
+
+*Step 7, record* (`Projection.details`, all floats, every key present in every row; a
+value that was not computed is `1.0` for a factor or raw ratio and `0.0` otherwise, with
+its `*_missing` flag `1.0`):
+
+- minutes: `min_usual`, `min_window_last5`, `min_window_last15`, `min_window_season`,
+  `min_baseline`, `min_games_reduced` (count with half weight), `injury_missed_games`
+  (`k`), `injury_return_stage` (0 to 3), `min_after_injury`, `back_to_back` (0/1),
+  `min_after_back_to_back`, `net_rating_team`, `net_rating_opponent` (both shrunk),
+  `expected_margin`, `blowout_trim`, `expected_minutes`;
+- rates: `rate_reb`, `rate_ast`, `rate_fg2a`, `rate_fg3a`, `rate_fta`, `rate_pts`,
+  `last_season_share`, `games_this_season`, `games_last_season`;
+- percentages: `pct_fg2`, `pct_fg3`, `pct_ft`, `pct_fg2_adjusted`;
+- opponent, for `p` in `fg3a`, `fg2_pct`, `fta`, `reb`, `ast`, `pts`: `opp_raw_team_<p>`,
+  `opp_raw_position_<p>`, `opp_factor_<p>`, `opp_missing_<p>`; plus `opponent_games`,
+  `position_missing` (0/1), `position_groups` (count);
+- pace: `pace_team`, `pace_opponent`, `pace_league`, `pace_game`, `pace_factor`;
+- volumes: `proj_fg2a`, `proj_fg3a`, `proj_fta` (`v2`, `v3`, `vft`);
+- `piece_blowout_risk`, `piece_shot_volume`, `piece_position_defense`, `piece_pace` (1/0),
+  and `context_missing` (1 when `league` is `None`).
+
+Which key teammates played is not a projection detail: it is only known after the game,
+so the eval records it per player-game in `key_teammates` (D24).
+
+**Benchmark formula** (`baseline.py`, `BaselineModel(cfg: BaselineConfig)`; D16). Unchanged
+from the first design, including its averaged pace, so it stays the simple model the spec
+names as the benchmark. It reads only `prior_logs`, `is_back_to_back`, `team_stats`,
+`opponent_stats` and `league_averages`.
 
 Let `L` = `inputs.prior_logs`. If `L` is empty, raise `InsufficientDataError`.
 
@@ -1164,7 +1841,8 @@ Let `L` = `inputs.prior_logs`. If `L` is empty, raise `InsufficientDataError`.
 3. Expected minutes: `m = 0.5*mean_min(W5) + 0.3*mean_min(W15) + 0.2*mean_min(WS)`; if
    `is_back_to_back`, `m *= 0.96`.
 4. Pace factor: `game_pace = (team.pace + opp.pace) / 2`; `pace_raw = game_pace / team.pace`
-   (the player's rates already reflect his own team's pace).
+   (the player's rates already reflect his own team's pace). This average is kept only in
+   the benchmark; the full model uses the spec's formula (Step 5 above).
 5. Defense factor per stat: `def_raw(s) = opp.opp_s_per100 / league.opp_s_per100`.
 6. Shrink: `f = 1 + k*(raw - 1)` with `k = pace_shrink` or `defense_shrink`.
 7. `projected(s) = rate(s) * m * pace_f * def_f(s)`, rounded to one decimal for display only
@@ -1174,8 +1852,8 @@ Let `L` = `inputs.prior_logs`. If `L` is empty, raise `InsufficientDataError`.
 
 `details` holds `rate_*`, `expected_minutes`, `pace_factor`, `def_factor_pts/reb/ast`,
 and `games_used`. League averages are the mean of the 30 teams' values from the same
-snapshot. All numbers above come from `config/bot.toml`; changing them bumps
-`baseline.version`.
+snapshot. All numbers above come from `config/bot.toml` `[baseline]`; changing them bumps
+`baseline.version` (enforced by `config/model_versions.toml`, D21).
 
 ### 4.6 Jobs
 
@@ -1196,7 +1874,19 @@ DEFAULT_MAX_AGE: Final = timedelta(hours=24)   # `ingest` without --force, and t
 
 # jobs/pregame.py
 def plan_pregame(store: Store, stats_provider: StatsProvider, status_provider: StatusProvider,
-                 model: ProjectionModel, clock: Clock, config: BotConfig, run_id: str) -> list[str]: ...
+                 published: ProjectionModel, benchmarks: Sequence[ProjectionModel],
+                 clock: Clock, config: BotConfig, run_id: str) -> list[str]: ...
+# Models (D16, D30): `published` and `benchmarks` come from registry.get_models(config).
+# For each player to post: build_inputs once; published.project; save_projection; format
+# and claim the post (the post's projection_id is the published row). Then, for each
+# benchmark in order: project and save_projection with the same inputs. A benchmark never
+# changes or blocks the post: any exception from a benchmark's project or save is logged
+# at WARNING (with the model name and the exception type) and the next benchmark is tried.
+# This is the one place the design catches `Exception`, because a benchmark is never posted
+# and must never cost a post. A StoreError that is not a StoreConflictError is re-raised,
+# because the store itself has failed (R15); a StoreConflictError (the benchmark row exists
+# from an earlier run) is logged and skipped like any other benchmark failure. If the
+# published model raises InsufficientDataError, no post and no benchmark row (D8).
 # returns the post_keys claimed by this run. Flag rule: PROBABLE, QUESTIONABLE, DOUBTFUL,
 # and UNKNOWN post the projection with the status shown as a flag (decisions D2, D3); OUT
 # posts the out notice and saves no projection. InsufficientDataError: no post, logged
@@ -1210,11 +1900,38 @@ def plan_pregame(store: Store, stats_provider: StatsProvider, status_provider: S
 # jobs/evaluate.py
 @dataclass(frozen=True)
 class ErrorSummary: games: int; mae: StatLine     # mean absolute error, games with did_play only
+                                                  # games == 0 -> mae is StatLine(0, 0, 0) and is shown as n/a
 
-def compute_results(store: Store, clock: Clock, model_name: str) -> int: ...  # results written
+@dataclass(frozen=True)
+class BenchmarkComparison:
+    model_name: str; games: int; posted: StatLine; benchmark: StatLine   # MAE on the same player-games
+
+@dataclass(frozen=True)
+class TeammateSplit: sat: ErrorSummary; all_played: ErrorSummary
+
+def compute_results(store: Store, clock: Clock, config: BotConfig) -> int: ...  # results written, all models
 def season_error_summary(store: Store, season: str, model_name: str, player_id: int, through: date) -> ErrorSummary: ...
+def benchmark_error_summary(store: Store, season: str, published_model: str, benchmark_model: str,
+                            player_ids: Sequence[int], through: date) -> BenchmarkComparison: ...
+def teammate_split(store: Store, season: str, published_model: str,
+                   player_ids: Sequence[int], through: date) -> TeammateSplit: ...
 def plan_eval(store: Store, clock: Clock, config: BotConfig, run_id: str, final_attempt: bool) -> str | None: ...
 # returns the claimed post_key or None (already posted, nothing to evaluate, or waiting for games)
+
+# jobs/backfill.py (feature 4, D26)
+@dataclass(frozen=True)
+class BackfillSummary:
+    seasons: tuple[str, ...]            # past seasons attempted, oldest first
+    skipped: tuple[str, ...]            # resources skipped because fetch_log has them
+    logs: int; positions: int           # items returned by the provider (R23 rule 5 style)
+    players_without_position: int       # distinct players in the backfilled seasons' logs with no stored position
+
+def run_backfill(store: Store, stats_provider: StatsProvider, position_provider: PositionProvider,
+                 clock: Clock, config: BotConfig, force: bool) -> BackfillSummary: ...
+
+# jobs/positions.py (feature 4, D27)
+def refresh_positions(store: Store, provider: PositionProvider, clock: Clock, config: BotConfig,
+                      max_age: timedelta | None) -> int: ...   # items returned; 0 if skipped
 
 # jobs/send.py
 @dataclass(frozen=True)
@@ -1256,7 +1973,7 @@ def send_claimed(store: Store, publisher: Publisher, clock: Clock, run_id: str) 
    snapshot that `save_team_stats` drops (R3) still counts. A failed resource counts 0.
    `IngestSummary` is only returned when no step failed (otherwise the error is raised).
 6. **`max_age`.** The `ingest` command passes `DEFAULT_MAX_AGE` (24 hours) without
-   `--force` and `None` with it. `plan_pregame` (feature 5) uses the same constant.
+   `--force` and `None` with it. `plan_pregame` (feature 6) uses the same constant.
 
 Testable: with `get_players` and `get_team_stats` both raising distinct `ProviderError`s,
 `run_ingest` raises the `get_players` one (`is` the same object), schedule and game logs
@@ -1266,6 +1983,92 @@ on the same Eastern date (so `save_team_stats` drops every row, R3) still return
 `2027-08-15T15:00:00+00:00` the provider is asked for `"2026-27"`; at
 `2027-10-05T15:00:00+00:00` it is asked for `"2027-28"` and empty logs and team stats give
 a summary with `logs == 0` and `team_stats == 0` and no error.
+
+`run_ingest` is built and is not changed by the projection method: it still ingests the
+current season's four resources. Past seasons and positions have their own jobs below, so
+R23's skip check, call order and summary stay as built.
+
+**`run_backfill` rules** (feature 4, D26):
+
+1. `season = season_for(nba_date(clock.now(), config.league_tz))`; past seasons are
+   `previous_seasons(season, config.backfill_past_seasons)`, processed oldest first.
+2. For each past season `s`: resource `game_logs:{s}`. Skipped (named in `skipped`) if
+   `force` is false and `store.last_fetched` has it; otherwise
+   `stats_provider.get_player_game_logs(s, config.season_type)`,
+   `store.upsert_player_game_logs`, `store.mark_fetched("game_logs:{s}", now)`. A finished
+   season does not change, so one successful fetch is enough.
+3. Then positions, for every past season oldest first and then the current season:
+   resource `positions:{s}`, the same skip rule, `position_provider.get_player_positions(s)`,
+   `store.upsert_player_positions(items, at=now)`, `mark_fetched`. Oldest first, together
+   with the store's season rule (3.2), leaves each player with his newest listing.
+4. Per-resource failure as in R23 rule 4: a `ProviderError` is logged at ERROR naming the
+   resource, that resource is not marked, the next one is attempted, and the first error
+   is re-raised at the end. `StoreError` stops at once.
+5. `players_without_position`: the number of distinct `player_id`s with `minutes > 0` in
+   `store.league_logs_before(s, date.max)` over the past seasons that have no row in
+   `store.player_positions()`; logged at WARNING when above 0. It is how Jordan sees
+   whether the position source covers past seasons (7.3 item 3).
+6. It does not touch the current season's game logs (that is `run_ingest`). The `backfill`
+   command runs `ingest` first only in the workflow (2.3), not inside the job.
+
+Testable: with a fake provider and `past_seasons = 3` at `2026-12-07T15:00:00+00:00`, logs
+are requested for `"2023-24"`, `"2024-25"`, `"2025-26"` in that order and positions for
+those three and `"2026-27"`; a second run without `force` makes no provider call; with
+`get_player_game_logs("2024-25", ...)` raising, the other two seasons are stored and
+marked and that error is re-raised.
+
+**`refresh_positions` rules** (feature 4, D27). Current season only, resource
+`positions:{season}`: with `max_age` not `None`, skipped (returns 0, no call) if the
+resource is newer than `max_age`; otherwise fetch, upsert, mark. A `ProviderError` is
+raised after nothing is marked. The `positions` command passes `DEFAULT_MAX_AGE` without
+`--force` and `None` with it.
+
+**`compute_results` rules** (feature 7, D24). `now = clock.now()` once.
+
+1. **Published model.** For each `store.projections_missing_results(config.published_model)`
+   in order: `logs = store.game_logs(game_id)`. If `logs` is empty, skip it this run (the
+   game's logs are not stored yet; a later run computes it). Otherwise his row is the one
+   with his `player_id` and `minutes > 0`; `did_play` is whether it exists; save the result
+   (`error = actual - projected`, `None`s when he did not play).
+2. **Key teammates**, for each published projection handled in step 1 with `did_play` and
+   no `store.get_key_teammates(game_id, player_id)` yet: `team_id` is his log's `team_id`;
+   `ids = pick_key_teammates(store.team_logs_before(team_id, season, game_date),
+   player_id, config.full.key_teammates)`; if `ids` is empty nothing is recorded (his
+   team's first game of the season); otherwise
+   `store.save_key_teammates(game_id, player_id, teammates_played(logs, ids), now)`.
+3. **Benchmarks.** For each name in `config.benchmark_models`, for each
+   `store.benchmark_projections_missing_results(name, config.published_model)`: the same
+   as step 1 (including the skip when the game has no logs).
+4. Returns the number of results written across all models. `StoreConflictError` from a
+   save (a concurrent writer; runs are serialized, so not expected) is logged and that
+   item is skipped; other `StoreError` propagates.
+
+**Key teammates** (`projection/teammates.py`, D24):
+
+- `pick_key_teammates(team_logs, player_id, count)`: over `team_logs` (his team's logs
+  this season before the game), for every other player with at least one log with
+  `minutes > 0`, `used = sum(fga + 0.44 * fta + tov)` (possessions used, which is usage
+  rate times minutes, so it ranks by both); order by `used` descending, then summed
+  `minutes` descending, then `player_id` ascending; return the first `count` ids.
+- `teammates_played(game_logs, ids)`: `KeyTeammate(rank=i+1, player_id=id, played=...)`
+  in the order of `ids`, `played` true if `game_logs` has a row for that id with
+  `minutes > 0`. A teammate with no row (did not dress, did not play) is `played = False`.
+
+**Eval summaries** (feature 7):
+
+- `season_error_summary` is unchanged (published model, one player).
+- `benchmark_error_summary(store, season, published_model, benchmark_model, player_ids,
+  through)`: pools all tracked players. Pairs each published result with `did_play` from
+  `season_results` with the benchmark result of the same `(game_id, player_id)` from
+  `benchmark_season_results` (found through `get_projection`); `games` is the number of
+  pairs, and both MAEs are over exactly those pairs, so the two numbers compare like for
+  like.
+- `teammate_split(store, season, published_model, player_ids, through)`: pools the
+  published results with `did_play` of all tracked players; a result goes to `sat` if
+  `get_key_teammates` has any `played = False`, to `all_played` if all are `True`, and to
+  neither if no key teammates are recorded.
+- `plan_eval` builds the footer of 4.7 from these, for the season of the eval date and
+  `through` = the eval date, with `player_ids` = the tracked players.
 
 ### 4.7 Messages (`nba_bot/messages.py`)
 
@@ -1279,10 +2082,23 @@ class EvalRow:
     player_name: str; matchup_text: str; projected: StatLine
     actual: StatLine | None; did_play: bool; postponed: bool; season: ErrorSummary
 
+@dataclass(frozen=True)
+class EvalFooter:                # season to date, all tracked players pooled (D25)
+    posted_model: str
+    benchmarks: tuple[BenchmarkComparison, ...]   # one per configured benchmark, config order
+    teammates: TeammateSplit
+
 def format_pregame(m: Matchup, projection: Projection, status: PlayerStatus, tz: ZoneInfo) -> str: ...
 def format_out(m: Matchup, status: PlayerStatus, tz: ZoneInfo) -> str: ...
-def format_eval(eval_date: date, rows: Sequence[EvalRow]) -> str: ...
+def format_eval(eval_date: date, rows: Sequence[EvalRow], footer: EvalFooter) -> str: ...
 ```
+
+The pregame message shows only the posted model's numbers; expected minutes and the
+benchmark are never posted before a game.
+
+`ErrorSummary`, `BenchmarkComparison` and `TeammateSplit` (shown in 4.6) are defined in
+`domain.py` (additive, feature 7) and imported by both `jobs/evaluate.py` and
+`messages.py`, so `messages.py` never imports from `jobs/` (which imports it).
 
 Formats (plain text with Discord markdown; no emoji; matchup is `TEAM vs OPP` at home and
 `TEAM @ OPP` away; numbers to one decimal):
@@ -1304,11 +2120,19 @@ Status: OUT (Right Achilles). No projection.
 **Nikola Jokić** (DEN vs LAL)
 PTS 27.4 proj, 31 actual, miss +3.6 | REB 12.1 proj, 10 actual, miss -2.1 | AST 9.8 proj, 11 actual, miss +1.2
 Season avg error (14 games): PTS 4.8 | REB 2.1 | AST 1.9
+
+Season to date, all players vs baseline (38 games): posted PTS 4.9 | REB 2.0 | AST 1.9; baseline PTS 5.4 | REB 2.2 | AST 2.0
+Key teammate sat (11 games): PTS 5.8 | REB 2.3 | AST 2.4; all played (27 games): PTS 4.5 | REB 1.9 | AST 1.7
 ```
 A player who did not play shows `Did not play` instead of the stat line; a postponed game
 shows `Game postponed`; on the final attempt a game with no result yet shows
-`No result yet`. Every message must be at most 2000 characters (Discord's limit); the
-formatters raise `ValueError` if exceeded, and a test checks the worst case of six players.
+`No result yet`. The footer (D25) follows the player blocks after one blank line: one
+`vs <benchmark>` line per configured benchmark (none if the list is empty), then the
+teammate line. A summary with 0 games prints `n/a` in place of its three numbers, for
+example `Key teammate sat (0 games): n/a; all played (3 games): PTS ...`. Every message
+must be at most 2000 characters (Discord's limit); the formatters raise `ValueError` if
+exceeded, and a test checks the worst case of six players with the footer and one
+benchmark.
 
 ### 4.8 Discord (`nba_bot/discord/publisher.py`)
 
@@ -1356,6 +2180,11 @@ python -m nba_bot pregame --run-id ID
 python -m nba_bot eval --run-id ID [--final]
 python -m nba_bot send --run-id ID [--dry-run]
 python -m nba_bot probe [--save-dir DIR]
+python -m nba_bot backfill [--force]                       # feature 4 (D26)
+python -m nba_bot positions [--force]                      # feature 4 (D27)
+python -m nba_bot backtest run [--through DATE] [--json PATH]   # feature 8 (4.12)
+python -m nba_bot backtest tune [--through DATE] [--out PATH]   # feature 8
+python -m nba_bot backtest compare --base PATH --head PATH      # feature 8
 ```
 
 ```python
@@ -1363,11 +2192,22 @@ python -m nba_bot probe [--save-dir DIR]
 class Deps:
     config: BotConfig; store: Store; stats_provider: StatsProvider
     status_provider: StatusProvider; clock: Clock
-    publisher_factory: Callable[[bool], Publisher]   # arg: dry_run
+    position_provider: PositionProvider | None = None   # added in feature 4
+    publisher_factory: Callable[[bool], Publisher] | None = None   # added in feature 6; arg: dry_run
 
 def build_deps(config: BotConfig) -> Deps: ...
 def main(argv: Sequence[str] | None = None, deps: Deps | None = None) -> int: ...
 ```
+
+`Deps` as built (feature 3) has the first five fields. The two new fields are appended
+with a default of `None` (additive: existing `Deps(...)` calls in tests keep working);
+`build_deps` always sets both (`position_provider` is the same `NbaApiStatsProvider`
+instance as `stats_provider`). A command that needs one finding `None` prints one stderr
+line (`config error: no position provider`) and returns 2. The pregame and backtest
+commands call `registry.get_models(config)` or build `FullModel` themselves; models are not
+in `Deps`. `ConfigError` from `get_models` is mapped to exit 2 like a `load_config` error.
+The `backfill`, `positions` and `backtest` commands follow the existing job error rules
+(`StoreError` and `ProviderError` print one stderr line and return 1).
 
 Exit codes: 0 success (including "nothing to do"), 1 a job or send failure, 2 usage or
 config error (for example `send` without `DISCORD_WEBHOOK_URL` and without `--dry-run`).
@@ -1407,14 +2247,52 @@ class BaselineConfig:
     back_to_back_minutes_factor: float; defense_shrink: float; pace_shrink: float
 
 @dataclass(frozen=True)
+class WindowWeights: last5: float; last15: float; season: float          # added, feature 5
+
+@dataclass(frozen=True)
+class FullModelConfig:                                                    # added, feature 5
+    version: str
+    blowout_risk_on: bool; shot_volume_on: bool; position_defense_on: bool; pace_on: bool
+    # [full.minutes]
+    minutes_weights: WindowWeights; regulation_minutes: float; reduced_game_weight: float
+    blowout_game_margin: int; early_exit_share: float; back_to_back_factor: float
+    injury_return_min_missed: int; injury_return_first_game_factor: float
+    injury_return_step_games: int; injury_return_step_share: float
+    # [full.blowout_risk]
+    home_court_points: float; no_change_below_margin: float
+    trim_minutes_per_point: float; max_trim_minutes: float
+    # [full.rates]
+    reb_ast_weights: WindowWeights; shot_weights: WindowWeights; last_season_phase_out_games: int
+    # [full.percentages]
+    fg_season_weights: tuple[float, float, float, float]
+    ft_season_weights: tuple[float, float, float, float]
+    # [full.opponent]
+    factor_share: float; max_change: float; position_weight: float; early_season_prior_games: int
+    # [full.pace]
+    pace_recent_games: int; pace_recent_weight: float
+    # [full.teammates]
+    key_teammates: int
+# Field names equal the TOML keys of 3.3 except: pieces.<name> -> <name>_on,
+# minutes.window_weights -> minutes_weights, opponent.* keep their names,
+# pace.recent_games -> pace_recent_games, pace.recent_weight -> pace_recent_weight,
+# teammates.key_count -> key_teammates. Lists become tuples.
+
+@dataclass(frozen=True)
 class BotConfig:
     players: tuple[TrackedPlayer, ...]; league_tz: ZoneInfo; display_tz: ZoneInfo
     season_type: str; window_min: timedelta; window_max: timedelta
     published_model: str; baseline: BaselineConfig
     db_path: Path; state_branch: str
     discord_webhook_url: str | None = field(repr=False)   # secret, decision R13
+    # appended in feature 4 and 5 (additive; load_config always sets them):
+    benchmark_models: tuple[str, ...] = ()                # [model] benchmarks, feature 5
+    backfill_past_seasons: int = 3                        # [backfill] past_seasons, feature 4
+    full: FullModelConfig | None = None                   # [full], feature 5; never None from load_config
 
 def load_config(path: Path, env: Mapping[str, str]) -> BotConfig: ...
+def check_model_versions(config_path: Path, versions_path: Path) -> list[str]: ...
+# added, feature 5 (D21): one message per problem ("full 1.0.1 is not in model_versions.toml",
+# "full 1.0.0 fingerprint differs: values changed without a version bump"); [] when clean
 # raises ConfigError on missing keys, weights not summing to 1.0, window_min >= window_max
 # env values that are empty or whitespace-only count as unset (section 3.3, decision R8):
 # DISCORD_WEBHOOK_URL="" -> discord_webhook_url is None; BOT_DB_PATH="" -> the default.
@@ -1446,6 +2324,164 @@ def load_config(path: Path, env: Mapping[str, str]) -> BotConfig: ...
 3. **At least one tracked player** (decision R14). A missing `[[players]]` block and an
    empty `players = []` both raise `ConfigError` (`missing config key: players` and
    `config has no tracked players`). Testable: both cases raise `ConfigError`.
+4. **New tables** (D16, D21, D26). `[backfill]` (feature 4) and `[model] benchmarks` and
+   `[full]` (feature 5) are read and validated as section 3.3 lists. The new `BotConfig` fields are appended
+   with defaults only so that the dataclass stays additive; `load_config` always sets
+   them, and a config file without `[full]` raises `ConfigError("missing config key:
+   full")`. `FullModel` takes the `FullModelConfig`, never `BotConfig`, so the backtest can
+   build variants with `dataclasses.replace`. The feature 5 ticket that reads `[full]` and
+   switches `published` to `"full"` also updates the three existing tests that pin
+   `published_model == "baseline"`
+   (tests/unit/test_config.py, tests/functional/test_config_loader_criteria.py,
+   tests/e2e/test_core_feature.py), because the value they pin changes by this revision.
+
+### 4.12 Backtest (`nba_bot/backtest/`, feature 8; D28)
+
+The backtest reruns the `full` model on past games using only data available before each
+game. It reads the store and never writes it, never posts, and is not scheduled. It is run
+by hand (`backtest run`, `backtest tune`) and by the `backtest.yml` gate.
+
+```python
+# engine.py
+@dataclass(frozen=True)
+class BacktestCase:              # one projected player-game
+    season: str; game_id: str; player_id: int
+    projected: StatLine; actual: StatLine; expected_minutes: float; actual_minutes: float
+
+@dataclass(frozen=True)
+class ErrorStats:
+    games: int; mae: StatLine; minutes_mae: float
+    objective: float             # mae.pts / 5 + mae.reb / 2 + mae.ast / 2 (D28)
+
+@dataclass(frozen=True)
+class BacktestReport:
+    model_version: str; fingerprint: str
+    seasons: tuple[str, ...]; through: date
+    overall: ErrorStats
+    by_season: Mapping[str, ErrorStats]
+    pieces_off: Mapping[str, ErrorStats]   # "blowout_risk", "shot_volume", "position_defense", "pace"
+
+@dataclass(frozen=True)
+class BacktestData:              # everything read from the store, loaded once
+    seasons: tuple[str, ...]     # oldest first: the past seasons, then the current one
+    through: date
+    player_ids: tuple[int, ...]  # the tracked players
+    logs: Mapping[str, tuple[PlayerGameLog, ...]]          # season -> every log, ordered by game_date
+    positions: Mapping[int, PlayerPosition]
+    team_games: Mapping[str, tuple[TeamGame, ...]]         # season -> team_games_from_logs
+    position_lines: Mapping[str, tuple[PositionLine, ...]] # season -> position_lines_from_logs
+
+def load_backtest_data(store: Store, config: BotConfig, through: date) -> BacktestData: ...
+def run_cases(data: BacktestData, cfg: FullModelConfig) -> list[BacktestCase]: ...
+def summarize(cases: Sequence[BacktestCase]) -> ErrorStats: ...
+def run_backtest(data: BacktestData, cfg: FullModelConfig, with_pieces_off: bool = True) -> BacktestReport: ...
+
+# tune.py
+@dataclass(frozen=True)
+class TuneResult:
+    start: FullModelConfig; tuned: FullModelConfig
+    train: tuple[ErrorStats, ErrorStats]      # (start, tuned) on the past seasons
+    holdout: tuple[ErrorStats, ErrorStats]    # (start, tuned) on the current season
+    accepted: bool                            # tuned holdout objective <= start holdout objective
+
+def tune(data: BacktestData, start: FullModelConfig, passes: int = 2) -> TuneResult: ...
+def to_toml(cfg: FullModelConfig) -> str: ...   # the [full] tables, ready to paste into bot.toml
+
+# gate.py
+@dataclass(frozen=True)
+class GateResult: passed: bool; base: float; head: float; message: str
+
+def compare_reports(base: BacktestReport, head: BacktestReport) -> GateResult: ...
+def report_to_json(report: BacktestReport) -> str: ...
+def report_from_json(text: str) -> BacktestReport: ...
+```
+
+**What is projected.** Every game of every tracked player (`config.players`) in the past
+seasons (`previous_seasons(current, config.backfill_past_seasons)`) and the current season
+up to `through` (yesterday by default, Eastern), in which he played (`minutes > 0`) and
+had at least one earlier game that season (D8). Games he missed are not projected, because
+live he would have been announced out and a missed game has no error anyway; this means
+the backtest never sees a surprise absence (risk in 7.1).
+
+**Only data available before each game.** For a case on date `d` in season `s`, the
+engine passes `assemble_inputs` only logs with `game_date < d` of season `s` and of the
+earlier seasons, team games and position lines of season `s` before `d`, and
+`is_back_to_back` from his team's `TeamGame`s on `d - 1 day`. `league` comes from
+`build_league_context` over items before `d`, cached per `(s, d)`; `team_games` and
+`position_lines` are built once per season and filtered by date, so a run over four
+seasons is seconds, not minutes. `team_stats` and `league_averages` are `None` (the
+benchmark is not backtested). The team is the `team_id` of his log for that game (known
+before tip-off). Two known exceptions, listed in 7.1: positions are today's listing, not
+the listing at the time, and the stored logs of a past game are the final, corrected
+ones.
+
+**Error.** `mae` per stat is the mean of `abs(actual - projected)` over the cases;
+`minutes_mae` the same for minutes, so a minutes miss can be told from a rate miss;
+`objective = mae.pts / 5 + mae.reb / 2 + mae.ast / 2`, each stat divided by its PRD target
+(points 4 to 6, so 5; rebounds and assists about 2), so one number weighs the three stats
+fairly (D28). Lower is better.
+
+**Per-piece check.** With `with_pieces_off`, the report also holds one `ErrorStats` per
+piece, from the same cases with only that piece switched off
+(`dataclasses.replace(cfg, blowout_risk_on=False)` and so on). A piece whose "off" objective
+is not worse than the full one is not helping; the report prints it as
+`piece <name> does not lower the error`, so Jordan can remove it. The backtest does not
+remove pieces itself.
+
+**Tuning** (`tune`). Coordinate search, plain Python: for `passes` rounds, for each tuned
+setting in a fixed order, evaluate every candidate value with the others held, on the
+**past seasons only** (train), and keep the best objective (ties keep the current value).
+Candidates per setting, built from the starting value `v`:
+
+- a factor below 1 (`back_to_back_factor`, `injury_return_first_game_factor`): `1 - (1 - v)
+  * c` for `c` in `0, 0.5, 1, 1.5, 2`, clamped to the 3.3 range;
+- every other float: `v * c` for `c` in `0.5, 0.75, 1, 1.25, 1.5`, clamped to its range;
+- ints: `v - 2, v - 1, v, v + 1, v + 2`, clamped to their minimum (`recent_games` uses
+  steps of 5);
+- each set of window weights: the starting triple and the five triples that move 0.10
+  from one window to another (dropping any with a negative weight);
+- `fg_season_weights`: the starting list and `[1, 0.5, 0.25, 0.125]`, `[1, 1, 1, 1]`.
+
+Not tuned: `regulation_minutes`, `key_teammates`, the `pieces` switches, and
+`ft_season_weights` (the spec fixes them). The result is then scored on the current
+season (holdout); `accepted` is true only if the tuned holdout objective is not worse than
+the starting one. `backtest tune --out PATH` writes `to_toml(tuned)` with
+`version` bumped in the minor part (`1.0.0` to `1.1.0`) and prints both reports. The
+tuned values reach the bot only through a pull request that pastes them into
+`config/bot.toml`, adds the version line to `config/model_versions.toml`, and passes the
+gate. `tune` never edits files in the repository.
+
+**The gate** (`compare_reports`, `backtest.yml`). A model change is rejected if it makes
+the error worse: `passed` is false when `head.overall.objective > base.overall.objective
++ 1e-9`. Equal passes (a change that does not move the numbers is fine). The two reports
+must cover the same seasons and `through`, else `passed` is false with that message.
+`backtest compare --base B --head H` prints `message` and returns 0 or 1.
+
+`backtest.yml` (on `pull_request`, job `backtest`, `permissions: contents: read`):
+
+1. Check out the pull request head (`fetch-depth: 0`), set up Python 3.12, install.
+2. If no file under `nba_bot/projection/`, `nba_bot/backtest/`, `config/bot.toml` or
+   `config/model_versions.toml` differs from the base branch (`git diff --name-only
+   origin/<base>...HEAD`), print `no model change` and exit 0. The job always runs, so it
+   can be a required check.
+3. If the base branch has no `nba_bot/backtest/` package (true until feature 8 reaches
+   `main`), print `no base backtest yet` and exit 0.
+4. `python -m nba_bot state pull` (read-only fetch of `bot-data`; no push step exists in
+   this workflow). If the database has no past-season logs (`game_logs:<oldest past
+   season>` missing from `fetch_log`), fail: the gate cannot judge without the backfill.
+5. Run `check_model_versions`; fail on any problem.
+6. `THROUGH` = the step's start date (Eastern) minus one day. In a second worktree of the
+   base commit, with its own install and `BOT_DB_PATH` set to the pulled file, run
+   `python -m nba_bot backtest run --through $THROUGH --json base.json`; in the head
+   checkout, `backtest run --through $THROUGH --json head.json`. Each side uses its own
+   code and its own `config/bot.toml`, so a formula change and a settings change are
+   judged the same way.
+7. `backtest compare --base base.json --head head.json`; upload both JSON files as an
+   artifact (30 days).
+
+Jordan adds `backtest` to the `main` ruleset's required checks after feature 8 merges
+(7.3 item 8). Pull requests into feature branches run it too, so a ticket that makes the
+model worse is caught at the ticket, not only at the feature merge.
 
 ---
 
@@ -1479,9 +2515,16 @@ def load_config(path: Path, env: Mapping[str, str]) -> BotConfig: ...
 - **SQLAlchemy, psycopg**: stdlib `sqlite3` behind the `Store` protocol is enough for the MVP.
 - **freezegun, responses, requests-mock**: replaced by the injected `Clock`, an injected
   `requests.Session` fake, and pure parse functions.
+- **numpy, pandas (direct use), scipy, scikit-learn** for the projection method, the
+  backtest and the tuning (2026-12-07 revision): not needed. The arithmetic is sums,
+  ratios and weighted means over at most about 105,000 log rows, and the tuning is a
+  coordinate search over a few candidates per setting; plain Python floats do this in
+  seconds and keep every step readable and hand-checkable in tests. No package is added
+  by this revision.
 
 Standard library used: `sqlite3`, `zoneinfo`, `tomllib`, `dataclasses`, `enum`,
-`argparse`, `logging`, `subprocess`, `hashlib`, `json`, `unicodedata`.
+`argparse`, `logging`, `subprocess`, `hashlib`, `json`, `unicodedata`, and for the
+projection method and backtest `math`, `statistics`, `collections`, `itertools`.
 
 Tool configuration (in `pyproject.toml`): ruff line length 100, rule sets `E, F, W, I, B,
 UP, ANN` (ANN enforces type hints on every function); mypy `strict = true`, `files =
@@ -1502,10 +2545,19 @@ remote and are unaffected.)
 
 | Layer | Owner | Covers |
 | --- | --- | --- |
-| Unit | Builder | Pure functions and single classes: `parse_*`, `seasons`, `retry`, `BaselineModel.project` (hand-computed expected values), `messages` formatters, `load_config`, status-text mapping, `SqliteStore` methods on `:memory:`, `DiscordWebhookPublisher` with a fake session (200, 429 then 200, 500, timeout) |
-| Integration | Validator | Modules together on a temp SQLite file: `run_ingest` with a fixture-backed `StatsProvider` fills every table; `build_inputs` + `BaselineModel` from stored data; `send_claimed` with a fake publisher updates `posts`; `pull_state`/`push_state` against a temporary local bare git repository (creates the branch, no-op when unchanged, lease failure) |
-| Functional | Validator | One job at a time against a scenario with a `FixedClock`: game inside, before, and after the window; out, questionable, unknown, available; second run in the same window claims nothing; stale claim abandoned and not sent; eval waits on a non-final game unless `--final`; DNP and postponed rows; season averages |
-| End-to-end | Validator | `cli.main` with injected `Deps` (fixture providers, temp DB, recording publisher, `FixedClock`) through a two-day scenario: ingest, pregame at T-60, send, rerun at T-50 (no duplicate), morning eval (first attempt waits, final posts), rerun eval (no duplicate). Asserts the exact messages and the final `posts` table. This is the suite the validator runs on the whole feature branch before the merge to `main`. |
+| Unit | Builder | Pure functions and single classes: `parse_*` (including `parse_player_positions`, `parse_position`), `seasons` (including `previous_seasons`), `retry`, `context` (`team_games_from_logs` with an overtime game and a one-team game, `position_lines_from_logs` with a two-position player, `build_league_context`), `project_minutes` (each rule alone: overtime scaling, blowout and early-exit half weight, each injury stage, a traded player, back-to-back, blowout trim below, at and above the cap, both directions), `FullModel.project` (each step, each piece off, missing context, missing position, zero attempts), `BaselineModel.project`, `pick_key_teammates`, `teammates_played`, `messages` formatters, `load_config` (every new validation rule), `check_model_versions`, status-text mapping, `SqliteStore` methods on `:memory:`, `DiscordWebhookPublisher` with a fake session (200, 429 then 200, 500, timeout), backtest `summarize`, `compare_reports`, tuning candidate lists |
+| Integration | Validator | Modules together on a temp SQLite file: `run_ingest` with a fixture-backed `StatsProvider` fills every table; `run_backfill` with fixture-backed providers fills past-season logs and positions and skips on a rerun; `build_inputs` + both models from stored data (the full model's `details` equal the hand-computed scenario values); `compute_results` writes results for both models and key teammates; `send_claimed` with a fake publisher updates `posts`; `pull_state`/`push_state` against a temporary local bare git repository (creates the branch, no-op when unchanged, lease failure); `run_backtest` on a stored scenario |
+| Functional | Validator | One job at a time against a scenario with a `FixedClock`: game inside, before, and after the window; out, questionable, unknown, available; second run in the same window claims nothing; stale claim abandoned and not sent; a failing benchmark still posts the published projection; eval waits on a non-final game unless `--final`; DNP and postponed rows; season averages; benchmark comparison and teammate split; backtest leak check (adding a log dated on or after a case's date leaves that case's projection unchanged); gate rejects a worse head and passes an equal one |
+| End-to-end | Validator | `cli.main` with injected `Deps` (fixture providers, temp DB, recording publisher, `FixedClock`) through a two-day scenario: ingest, backfill, pregame at T-60, send, rerun at T-50 (no duplicate), morning eval (first attempt waits, final posts with the footer), rerun eval (no duplicate). Asserts the exact messages, the final `posts` table, and that each posted player-game has one `full` and one `baseline` projection. This is the suite the validator runs on the whole feature branch before the merge to `main`. |
+
+**Every test must be able to fail** (docs/standards/testing.md). For the formula tests
+this means: expected values are computed by hand in the test (or in the scenario's notes)
+from the scenario's raw numbers, never by calling the code under test or a copy of it;
+each rule has a case where it changes the result (for example a back-to-back case whose
+expected minutes differ from the non-back-to-back case), so removing the rule turns the
+test red; floats are compared with `pytest.approx(rel=1e-9)` against the exact hand value,
+not with a loose tolerance. The validator reports, for each criterion, the break it used
+to see the test go red.
 
 Coverage is measured over `nba_bot/`; CI fails below 80%.
 
@@ -1523,12 +2575,22 @@ Coverage is measured over `nba_bot/`; CI fails below 80%.
 | `discord/webhook_ok.json` | A webhook `wait=true` response with a made-up message id |
 | `discord/webhook_429.json` | A rate-limit body with `retry_after` |
 | `scenarios/two_day/` | Curated, small JSON inputs for functional and e2e tests (schedule, logs, team stats, statuses per run time) and the expected message texts |
+| `nba_api/player_index.json` | Feature 4. Raw `PlayerIndex` response for the current season captured with `probe --save-dir`, trimmed to the 6 tracked players, every player in `league_game_log_players.json`, and at least one two-position and one empty-position row if the live data has them |
+| `nba_api/player_index_<oldest past season>.json` | Feature 4. The same for the oldest backfill season, trimmed to the players of the past-season log fixture |
+| `nba_api/league_game_log_players_<past season>.json` | Feature 4. Raw `LeagueGameLog` for one past season, trimmed to two or three games of a tracked player |
+| `scenarios/projection/` | Feature 5. Hand-built logs for a small league (four teams, about ten games each, two seasons) with an overtime game, a blowout, an early exit, a three-game absence and return, a back-to-back, a traded player, and a two-position player, plus the hand-computed expected values of every `details` key for named cases. Hand-made data: its `meta.note` says so and why (no live game shows every case at once), as testing.md requires; it tests arithmetic, not the source's shape, so it needs no live confirmation |
+| `scenarios/backtest/` | Feature 8. A stored database scenario (built from `scenarios/projection/` logs) with the expected `ErrorStats` for one small config, also labeled hand-made |
 
 Fixtures are captured once with `python -m nba_bot probe --save-dir` (by the builder of
 the provider ticket, from a local machine) and then trimmed by hand. Fixtures must not
 contain any webhook URL, token, or personal data; the reviewer checks this. If the real
 API cannot be reached when the ticket is built, the builder writes fixtures by hand from
-the documented response shape and says so in the pull request.
+the documented response shape and says so in the pull request. Under testing.md, any
+hand-written or hand-edited value is labeled in the fixture's `meta.note`, listed in
+docs/factory/warnings.md, and confirmed with the probe before the feature that depends on
+it ships. For feature 4 this applies to `player_index*.json` in particular: if `PlayerIndex`
+cannot be captured, the position fixtures are hand-written and feature 4 cannot ship until
+the probe confirms the endpoint (7.3 item 3).
 
 ---
 
@@ -1548,6 +2610,15 @@ the documented response shape and says so in the pull request.
 | Message limits (2000 characters). | Eval rejected by Discord | Formatter length check and a worst-case test |
 | Factory telemetry (D11) only exports when Jordan starts the session through `telemetry/run_claude.py`. The output holds his email and account ids. | Gaps in usage data if a session is started with plain `claude`; personal data exposed if the output is committed or pasted | Launch command documented in docs/ops/telemetry.md; output path gitignored (checked by test); raw records never pasted into PRs, tickets, or factory docs, and notes give only counts and names |
 | The factory's workers run with Jordan's own `gh` login, so a comment a worker posts is authored by the repository owner and passes `ship.yml` guard 2 (D15). The same was true of the `ship` label under D14. | A worker that comments `/approved` would merge a feature into `main` without Jordan | Factory rule: no worker and not the orchestrator ever posts `/approved` (deploy flow step 1, section 2.6); `ship.yml` still requires `ci` on the exact head and the ruleset still applies. A separate identity for the factory would close it fully; that is open question 7.3 item 1 |
+| The position source is unconfirmed: no saved payload holds a position, and `PlayerIndex` (D17) may not have a `POSITION` column or may not list past seasons' players. | No position defense, or position defense measured on a fraction of players | Probe steps for positions (4.3) run before feature 4 ships; `players_without_position` in the backfill summary shows coverage; the model falls back to the team number when a position is missing, so posting never depends on it; fallback source `CommonTeamRoster` named (7.3 item 3) |
+| The backfill is blocked from GitHub's runners (risk 1 applies, with three bigger calls). | No past seasons: no shooting history, no last-season phase-in, no backtest | The backfill runs once and can run from Jordan's machine (docs/ops/backfill.md, D26); until it runs, the full model still projects (past seasons are optional inputs), and the backtest gate fails closed (4.12 step 4) |
+| A past season's `MATCHUP` uses an abbreviation the static team list no longer has. | R20 rule 2 fails the whole season's logs | No abbreviation changed between 2023-24 and today as far as the design knows, but this is unverified; the backfill reports the season that failed, and the fix is a mapping in the provider, cut as its own ticket if it happens |
+| Database size: four seasons of league-wide logs are about 105,000 rows, roughly 15 to 25 MB. | Every pregame run pulls the file and pushes it when it changes | Well under GitHub's 100 MB file limit; `bot-data` keeps one commit, so old copies are garbage, not history. If pulls become slow, a later change can drop older seasons' non-tracked-player rows; not designed now |
+| Backtest is not perfectly "as of": positions are today's listing and past logs are the final corrected box scores; and only games the player played are projected, so surprise absences are never tested. | Backtest error a little better than live error | Stated in the report header; the live eval (with the benchmark) remains the measure that counts; the backtest is for comparing versions, where both sides share these limits |
+| Net rating difference stands in for the expected point margin (D22). | Blowout trim a little off when pace is far from 100 | The trim is capped at 3 minutes and its piece is checked by the backtest; a pace scaling can be added later as a versioned change |
+| Integer `MIN` in `LeagueGameLog`. | Per-minute rates and overtime detection carry rounding | Rates sum many games; overtime uses `round((minutes - 240) / 25)`, which tolerates rounding of up to 12 team minutes |
+| The starting values the spec does not give (D21: season decay for percentages, early-season prior, pace blend) are the architect's guesses. | Early projections a little off until tuned | Marked "proposed" in config; listed for Jordan in 7.3 item 4; tuned by the backtest like every other value |
+| A validator test reads this design's `Store` block (test_store_results_queries_criteria.py criterion 11). | Editing that block would turn `main` red | The block is not edited by this revision; the additions are in a separate block, and the first feature 4 store ticket replaces the test's parsing (4.4) |
 
 ### 7.2 Decisions (Jordan's answers, 2026-11-28)
 
@@ -1573,6 +2644,9 @@ Decision Dn answers the former open question Qn.
   Actions minutes on standard runners are free.
 - **D8. Not enough data.** A tracked player with no prior games this season gets no post
   and a logged warning. No "not enough games" message and no use of last season's games.
+  (2026-12-07: still the rule for whether a player is projected at all. Once he has a game
+  this season, the spec's method does use older seasons, for the shooting percentages and
+  the phased-out last-season rate, as Jordan decided on 2026-12-02; see D23.)
 - **D9. Which games count.** Regular season only (NBA Cup group games included, since they
   are regular season). Preseason, play-in, and playoffs are not projected.
 - **D10. Status changes after posting.** No follow-up post. One pre-game post per
@@ -1640,7 +2714,8 @@ Decision Dn answers the former open question Qn.
     attributed by time alone; they are counted as unattributed, not guessed.
 - **D12. Testing roadmap phase 2.** Feature 7, after the MVP (features 1 to 6). It needs a
   second secret, `DISCORD_WEBHOOK_URL_STAGING`, which Jordan adds before that feature
-  starts.
+  starts. (Renumbered by the 2026-12-07 revision: it is now feature 9, after the MVP
+  features 1 to 8; nothing else about it changes.)
 - **D13. "Require branches to be up to date" on the `main` ruleset: on** (applied
   2026-11-28; was 7.3 item 2, raised by a reviewer warning on ship.yml). `main` only
   receives a merge result CI has tested. Consequence: if `main` moves first, a feature pull
@@ -1674,6 +2749,98 @@ Decision Dn answers the former open question Qn.
 - **PRD ambiguities.** The resolutions in section 7.4 are accepted as written. Teams are
   read from the data, not the PRD.
 
+Added 2026-12-07 for the projection method (docs/projection-spec.md). These are the
+architect's decisions, **pending Jordan's sign-off**; the ones that need his explicit call
+are also listed in 7.3.
+
+- **D16. Two models side by side.** The spec's method is the model `full` (posted). The
+  first design's simple model keeps its existing name `baseline`, its `[baseline]` config
+  table and its formula unchanged, including the averaged pace, and is the benchmark:
+  stored and evaluated, never posted. `[model] published = "full"` and `[model] benchmarks
+  = ["baseline"]` pick them; `registry.get_models` builds them, and `plan_pregame` posts
+  only the published one (4.5, 4.6). Keeping the name `baseline` avoids renaming built
+  config and tests; "baseline" in this document now means the benchmark model only.
+- **D17. Where positions come from** (spec open question 1). No endpoint the bot already
+  calls returns a position (checked in every saved payload, 4.3). The source is nba_api's
+  `PlayerIndex`, one call per season, behind a new `PositionProvider` protocol, stored in a
+  new `player_positions` table (migration 6). It is unconfirmed; the probe must verify the
+  endpoint, the `POSITION` column and past-season coverage before feature 4 ships (7.3
+  item 3). Fallback: `CommonTeamRoster` per team. A new protocol, not a new
+  `StatsProvider` method, so the built protocol and its pinned tests stay unchanged.
+- **D18. A player listed at two positions** belongs to both groups equally: his position
+  factor is the mean of his groups' factors, and as an opponent his stat line counts half
+  to each group. A player with no position counts only in team numbers; when the projected
+  player has none, only the team number is used and `position_missing` is recorded. The
+  spec's 50/50 blend with the team number then covers "fuzzy" players such as Jokić.
+- **D19. Opponent measures, pace and net rating are computed from the stored game logs**
+  (spec open question 2), not stored as new `team_stats` columns. Reasons: defense by
+  position must come from the logs anyway; the backtest needs these numbers as of any past
+  date, and `team_stats` has no snapshots before the bot started (one call per past date
+  would be thousands of calls); computing from logs filtered by date makes "only data
+  available before the game" automatic, and the live path and the backtest share one
+  pure function (`projection/context.py`). `team_stats` stays for the benchmark.
+- **D20. Opponent measure per piece.** Three-point attempts allowed, two-point percentage
+  allowed, and assists allowed as the spec says, per 100 possessions where a volume. "How
+  often the opponent fouls" is measured as opponents' free throw attempts per 100
+  possessions, because that is the part of fouling that becomes free throws (personal
+  fouls include non-shooting fouls). "Misses available, and how well the opponent
+  rebounds" is one measure, opponents' rebounds per 100 possessions, which already
+  reflects both. Possessions are `fga - oreb + tov + 0.44 * fta`, averaged over the two
+  sides of a game.
+- **D21. Starting values in config, with enforced version bumps.** Every value of the
+  spec's "Starting Values" table is a key under `[full]` in `config/bot.toml` with the
+  spec's value (3.3), validated by `load_config`. Three numbers the spec needs but does not
+  give are proposed and marked so: percentage season weights `1.0, 0.75, 0.5, 0.25` (older
+  seasons counting less), an early-season pull of 10 games' weight toward the league
+  average (applied to opponent measures, pace and net rating alike), and a 50/50 blend of
+  season and recent pace. A change to any value requires a new version: the fingerprint
+  file `config/model_versions.toml` and `check_model_versions` make CI fail otherwise.
+- **D22. Minutes rules** where the spec leaves room (4.5 step 1): overtime is found from a
+  team's summed minutes; "usual minutes" is his mean overtime-scaled minutes this season;
+  a game that is both a blowout and an early exit gets half weight once; "missed several
+  games in a row" counts his team's games this season since his last game, and is not
+  applied after a trade; the injury rule applies to the baseline before the back-to-back
+  factor; the expected margin for blowout risk is the difference of shrunk net ratings
+  (per 100 possessions, standing in for points) plus or minus home court.
+- **D23. Last season's rate is phased in for every per-minute rate** (rebounds, assists and
+  the three shot volumes), as the spec's "Starting Values" row is under "Rates" generally.
+  D8 still holds: a player with no game this season gets no post, so the phase-in only
+  applies from his second game on.
+- **D24. Key teammates and "played".** The top `key_count` (3) teammates by possessions
+  used (`fga + 0.44 * fta + tov`, summed over this season's games for his team before the
+  game, which ranks by usage and minutes together), ties by minutes then id. A teammate
+  played if he has a log row for the game with `minutes > 0`. Recorded once per
+  player-game at eval time in `key_teammates` (migration 7), because who played is only
+  known after the game. A result is computed only once the game's logs are stored, so a
+  late log ingest cannot be read as "did not play".
+- **D25. Eval footer.** The benchmark comparison and the teammate split are pooled over all
+  tracked players, season to date, as two footer lines, to stay inside Discord's 2000
+  characters with six players. The benchmark is compared on the same player-games as the
+  posted model; the split is of the posted model's error.
+- **D26. Backfill.** A `backfill` command and job, separate from `run_ingest`, loads
+  `past_seasons = 3` seasons of league-wide logs and the positions of those seasons once,
+  skipping seasons already in `fetch_log`. It runs from a `backfill.yml` dispatch workflow,
+  or from Jordan's machine with `state pull`, `ingest`, `backfill`, `state push`. So the
+  state-branch module and `state` commands move from the pregame feature into feature 4.
+- **D27. Positions refresh** daily in the morning workflow through a separate `positions`
+  command (24-hour freshness), so new and called-up players get a position. `run_ingest`
+  (built, R23) is not changed.
+- **D28. Backtest.** Tracked players only, every game they played in the three past seasons
+  and the current one, as-of data only (4.12). One objective, `pts/5 + reb/2 + ast/2` of
+  the MAEs (each divided by its PRD target). Tuning is a coordinate search on the past
+  seasons with the current season held out, and tuned values reach the bot only through a
+  reviewed pull request. The gate, `backtest.yml` on every pull request, fails a change
+  whose objective is worse than its base branch's; Jordan makes it a required check.
+- **D29. Feature order.** The data work is feature 4 (`projection-data`), before the
+  projection feature (5); then pregame posts (6), next-day eval (7), backtest (8), and the
+  former feature 7 `ops-phase-2` becomes feature 9 (section 8). The eval comes before the
+  backtest because Jordan's launch-order decision relies
+  on the benchmark in the eval to show early if the starting values are off; the two are
+  independent and can be swapped (7.3 item 9).
+- **D30. A benchmark never blocks or changes a post.** In `plan_pregame` the published
+  projection is saved and its post claimed first; benchmark failures (any exception except
+  a store failure) are logged and skipped (4.6).
+
 ### 7.3 Open questions for Jordan
 
 The questions raised before 2026-11-29 are answered in section 7.2 (including D11
@@ -1693,6 +2860,45 @@ neither blocks feature 3:
    game log would not contain it, so a projection for it could never be evaluated (it would
    read as "did not play"). The design therefore drops it. If Jordan wants it projected,
    that needs a second season type in ingest and eval, a scope change to D9.
+
+Added 2026-12-07 for the projection method. Items 3 to 9 need Jordan's call at sign-off;
+none blocks the TPM from cutting feature 4 except item 3's probe run, which must happen
+before feature 4 ships (not before it starts).
+
+3. **Position source (D17), to be verified by the probe.** The design picks `PlayerIndex`
+   without having seen its response. Before feature 4 merges into `main`, Jordan runs the
+   probe (from Actions or his machine) and confirms from its output: (a) the endpoint
+   answers; (b) the result set is named `PlayerIndex` with `PERSON_ID` and `POSITION`; (c)
+   the `POSITION` texts are the `G`/`F`/`C` forms with `-` (or the word forms); (d) the
+   oldest backfill season's call lists that season's players (the backfill's
+   `players_without_position` should be near 0). If (a) to (c) fail, the provider ticket
+   goes back to the TPM to use `CommonTeamRoster`; if only (d) fails, Jordan decides
+   between accepting the gap (those players count only in team numbers) and the 90 extra
+   roster calls.
+4. **The three proposed values (D21)** the spec needs but does not give: percentage
+   season weights `1.0, 0.75, 0.5, 0.25`; an early-season pull of 10 games toward the
+   league average, applied to opponent measures and also to pace and net rating; a 50/50
+   blend of season and last-15-games pace. Jordan approves them or gives others; either
+   way the backtest tunes them.
+5. **"How often the opponent fouls" as free throw attempts allowed (D20).** If Jordan
+   means personal fouls committed, the measure changes to opponents' `pf` per 100
+   possessions; it is one line in `context.py` and a version bump.
+6. **The benchmark keeps the old averaged pace (D16).** The spec says the pace formula
+   changes and also says the benchmark is "the simple model from the current design". The
+   design reads the first as applying to the full model only. If Jordan wants the
+   benchmark on the new pace formula too, it is a small change to `baseline.py` and a
+   `baseline.version` bump.
+7. **The eval footer pools all six players (D25)** for the benchmark line and the
+   teammate split, instead of per player, to fit Discord's 2000 characters. Per-player
+   numbers stay available in the database.
+8. **Make `backtest` a required check** on the `main` ruleset after feature 8 merges (a
+   one-time setting Jordan applies, like `ci`), and agree to the gate's rule (D28): a
+   change fails if the combined objective `pts/5 + reb/2 + ast/2` gets worse at all, even
+   if one stat improves.
+9. **Order of features 7 and 8 (D29).** docs/standards/testing.md puts backtesting "right
+   after the first pregame posts"; the spec's launch decision relies on the eval's
+   benchmark as the early warning. The design builds the eval (7) first and the backtest
+   (8) right after. They do not depend on each other; Jordan can swap them.
 
 ### 7.4 PRD ambiguities and contradictions found (resolutions accepted by Jordan)
 
@@ -1714,8 +2920,10 @@ neither blocks feature 3:
 7. **Eval for players who were out or did not play** is not specified. The design omits
    players who got an out notice, shows "Did not play" for DNPs, and excludes both from
    error averages.
-8. **"Ingest league-wide game logs"** is satisfied by storing all players' logs, though the
-   v1 baseline only reads tracked players' logs plus league-wide team stats.
+8. **"Ingest league-wide game logs"** is satisfied by storing all players' logs. Since the
+   2026-12-07 revision the full model reads them league-wide (team totals, opponent and
+   position measures, D19); only the `baseline` benchmark still reads tracked players'
+   logs plus league-wide team stats.
 9. **Storage ("SQLite, or Postgres if awkward") and delivery ("webhook, or a bot token")**
    were left open; decided in section 1.
 
@@ -1868,8 +3076,15 @@ Added 2026-11-29 to answer the TPM's feature 3 questions Q1 to Q5
 ## 8. Feature breakdown
 
 Features in build order. Each one merges to `main` on its own and leaves `main` working.
-Nothing is scheduled until feature 5, so features 2 to 4 deploy no behavior. Suggested
-ticket splits are guidance for the TPM, who owns the final cut.
+Nothing is posted until feature 6, so features 2 to 5 deploy no behavior (feature 4 adds
+a dispatch-only backfill workflow). Suggested ticket splits are guidance for the TPM, who
+owns the final cut.
+
+**Status (2026-12-07).** Features 1 to 3 and the standalone `test-cleanup` feature are built
+and on `main`; their text below is history and is not changed by this revision. The
+remaining features were renumbered by the projection-method revision (D29): the old
+feature 4 `projection` is now 5, `pregame-posts` 6, `next-day-eval` 7, and `ops-phase-2`
+9; feature 4 `projection-data` and feature 8 `backtest` are new.
 
 ### Feature 1: `scaffold` (project scaffold plus CI gates)
 
@@ -1950,40 +3165,107 @@ retry; (3) nba_api schedule, teams, players parsing; (4) nba_api game logs and t
 parsing; (5) probe command and workflow; (6) status provider; (7) ingest job and CLI
 command; (8) `/approved` ship.yml and deploy doc (D15).
 
-### Feature 4: `projection` (modular projection method and baseline)
+### Feature 4: `projection-data` (positions, past seasons, backfill; new)
 
-- `projection/base.py`, `projection/features.py`, `projection/baseline.py`,
-  `projection/registry.py`.
+Carries all the new data work, so the projection feature finds everything it reads
+already stored. All changes to built code are additive or new migrations.
 
-Suggested tickets: (1) model protocol, registry, and `build_inputs`; (2) baseline model
-with hand-computed test cases (every factor, back-to-back, missing context, fewer than 5
-games, no games).
+- Migration 6 (`player_positions` table, `(season, game_date)` log index); domain types
+  `PositionGroup`, `PlayerPosition`; `seasons.previous_seasons`; `Store` additions
+  `upsert_player_positions`, `player_positions`, `league_logs_before`, `team_logs_before`,
+  `game_logs` (4.4). The same ticket has the validator replace the design-block parsing in
+  test_store_results_queries_criteria.py criterion 11 with a literal table, and changes
+  exact `Store` member counts to subset checks (4.4).
+- `PositionProvider` protocol; `NbaApiStatsProvider.fetch_player_positions`,
+  `get_player_positions`, `parse_player_positions`, `parse_position` (4.3); the two probe
+  steps; fixtures `player_index*.json` and one past-season game log, captured with the
+  probe (6.2).
+- `ops/state_branch.py` and the `state pull` / `state push` commands (moved here from the
+  pregame feature, D26; the design of 2.5 and 4.9 is unchanged).
+- `[backfill] past_seasons` in config and `BotConfig.backfill_past_seasons`;
+  `jobs/backfill.py` with the `backfill` command; `jobs/positions.py` with the `positions`
+  command; `Deps.position_provider` (4.6, 4.10).
+- `.github/workflows/backfill.yml` (`workflow_dispatch` only, 2.3) and
+  `docs/ops/backfill.md`: how Jordan runs it from Actions, and the four commands to run
+  from his own clone if stats.nba.com blocks the runners.
 
-### Feature 5: `pregame-posts` (first deploy of bot behavior)
+Before this feature merges into `main`, Jordan runs the probe and settles 7.3 item 3.
+After it merges, Jordan runs the backfill once (Actions first, his machine if blocked);
+this also creates `bot-data`.
+
+Suggested tickets: (1) migration 6, domain types, `previous_seasons`, store additions and
+the test rewrite; (2) position provider, parse, probe steps and fixtures; (3) state branch
+pull and push with the `state` commands; (4) `run_backfill`, `refresh_positions`, config
+key and the two commands; (5) backfill workflow and ops doc.
+
+### Feature 5: `projection` (both models, the spec's method)
+
+- `config.py`: `WindowWeights`, `FullModelConfig`, the `[model] benchmarks` and `[full]`
+  tables with every validation rule of 3.3, `check_model_versions`, and
+  `config/model_versions.toml` with `1.0.0` for `full` and `baseline`; `config/bot.toml`
+  switches `published` to `"full"` (and updates the three tests that pin `"baseline"`,
+  4.11 rule 4).
+- `projection/context.py` (team games, position lines, league context).
+- `projection/base.py`, `projection/features.py` (`build_inputs`, `assemble_inputs`),
+  `projection/registry.py`, `projection/baseline.py` (the benchmark, formula unchanged).
+- `projection/minutes.py` and `projection/full.py`.
+- Fixture scenario `scenarios/projection/` with hand-computed expected values, labeled.
+
+Suggested tickets: (1) config tables, validation, version fingerprints, published switch;
+(2) `context.py` with hand-computed cases (overtime, one-team game, two-position player,
+early season); (3) inputs, protocol, registry, and the `baseline` benchmark with
+hand-computed cases (every factor, back-to-back, missing context, fewer than 5 games, no
+games); (4) `project_minutes` (every minutes rule, 4.5 step 1); (5) `FullModel` rates,
+percentages, opponent factors, pace, multiply-through and `details` (steps 2 to 7, each
+piece off).
+
+### Feature 6: `pregame-posts` (first deploy of bot behavior)
 
 - `messages.py` pregame and out formatters.
 - `discord/publisher.py`.
-- `jobs/pregame.py` and `jobs/send.py`, with the `pregame` and `send` CLI commands.
-- `ops/state_branch.py` and the `state` CLI commands.
+- `jobs/pregame.py` (published model posted, benchmarks stored, D16, D30) and
+  `jobs/send.py`, with the `pregame` and `send` CLI commands; `Deps.publisher_factory`.
 - `.github/workflows/pregame.yml` (cron, concurrency group, dry-run input, the five steps
   in section 2.3).
 
 Suggested tickets: (1) pregame and out formatters; (2) webhook and console publishers;
-(3) state branch pull and push; (4) plan_pregame; (5) send_claimed and the CLI commands;
-(6) pregame workflow. Before merging to `main`, Jordan adds the `DISCORD_WEBHOOK_URL`
-secret and runs the workflow once with `dry_run`.
+(3) plan_pregame with both models; (4) send_claimed and the CLI commands; (5) pregame
+workflow. Before merging to `main`, Jordan adds the `DISCORD_WEBHOOK_URL` secret, confirms
+the backfill has run, and runs the workflow once with `dry_run`.
 
-### Feature 6: `next-day-eval`
+### Feature 7: `next-day-eval`
 
-- `jobs/evaluate.py` (`compute_results`, `season_error_summary`, `plan_eval`).
-- `messages.py` eval formatter.
+- Migration 7 (`key_teammates`), `KeyTeammate`, `ErrorSummary`, `BenchmarkComparison`,
+  `TeammateSplit` in `domain.py`; `Store` additions `save_key_teammates`,
+  `get_key_teammates`, `benchmark_projections_missing_results`,
+  `benchmark_season_results` (4.4).
+- `projection/teammates.py`.
+- `jobs/evaluate.py` (`compute_results` for both models and key teammates,
+  `season_error_summary`, `benchmark_error_summary`, `teammate_split`, `plan_eval`).
+- `messages.py` eval formatter with the footer (4.7).
 - `eval` CLI command.
-- `.github/workflows/morning.yml` (two crons, `--final` on the second, artifact backup).
+- `.github/workflows/morning.yml` (two crons, `--final` on the second, the `positions`
+  step, artifact backup).
 
-Suggested tickets: (1) compute_results and season_error_summary; (2) eval formatter;
-(3) plan_eval and CLI command; (4) morning workflow.
+Suggested tickets: (1) migration 7, domain types, store additions; (2) key teammates and
+compute_results; (3) season, benchmark and teammate summaries; (4) eval formatter with
+footer; (5) plan_eval, CLI command and morning workflow.
 
-### Feature 7: `ops-phase-2` (testing roadmap phase 2; after the MVP, D12)
+### Feature 8: `backtest` (testing roadmap phase 4; right after launch)
+
+- `nba_bot/backtest/engine.py` (`load_backtest_data`, `run_cases`, `summarize`,
+  `run_backtest` with the per-piece check), `tune.py`, `gate.py` (4.12).
+- `backtest run`, `backtest tune`, `backtest compare` commands.
+- `.github/workflows/backtest.yml`; Jordan then adds `backtest` as a required check
+  (7.3 item 8).
+- Fixture scenario `scenarios/backtest/`, labeled.
+
+Suggested tickets: (1) data loading and as-of case building with the leak check;
+(2) error summaries and the per-piece report; (3) tuning and `to_toml`; (4) gate, JSON
+reports and the `compare` command; (5) backtest workflow. The first tuned values go in as
+their own pull request after this feature, with a version bump and the gate passing.
+
+### Feature 9: `ops-phase-2` (testing roadmap phase 2; after the MVP, D12)
 
 Before this feature starts, Jordan adds the `DISCORD_WEBHOOK_URL_STAGING` secret.
 
