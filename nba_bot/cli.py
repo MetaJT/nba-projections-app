@@ -24,9 +24,16 @@ from nba_bot.domain import (
     Team,
     TeamSeasonStats,
 )
+from nba_bot.jobs.backfill import run_backfill
 from nba_bot.jobs.ingest import DEFAULT_MAX_AGE, run_ingest
+from nba_bot.jobs.positions import refresh_positions
 from nba_bot.ops.state_branch import StatePullError, StatePushError, pull_state, push_state
-from nba_bot.providers.base import ProviderError, StatsProvider, StatusProvider
+from nba_bot.providers.base import (
+    PositionProvider,
+    ProviderError,
+    StatsProvider,
+    StatusProvider,
+)
 from nba_bot.providers.espn_status_provider import EspnStatusProvider, parse_injuries
 from nba_bot.providers.nba_api_provider import (
     NbaApiStatsProvider,
@@ -53,17 +60,20 @@ class Deps:
     stats_provider: StatsProvider
     status_provider: StatusProvider
     clock: Clock
+    position_provider: PositionProvider | None = None
 
 
 def build_deps(config: BotConfig) -> Deps:
     """Build the real dependencies. Opens the store; opens no socket."""
     clock = SystemClock()
+    stats_provider = NbaApiStatsProvider()
     return Deps(
         config=config,
         store=SqliteStore(config.db_path),
-        stats_provider=NbaApiStatsProvider(),
+        stats_provider=stats_provider,
         status_provider=EspnStatusProvider(clock),
         clock=clock,
+        position_provider=stats_provider,
     )
 
 
@@ -77,6 +87,10 @@ def _build_parser() -> tuple[argparse.ArgumentParser, argparse.ArgumentParser]:
     )
     ingest = sub.add_parser("ingest", help="refresh the stored NBA data")
     ingest.add_argument("--force", action="store_true", help="refresh even if data is fresh")
+    backfill = sub.add_parser("backfill", help="load past seasons' logs and all positions once")
+    backfill.add_argument("--force", action="store_true", help="fetch even if already stored")
+    positions = sub.add_parser("positions", help="refresh the current season's positions")
+    positions.add_argument("--force", action="store_true", help="refresh even if data is fresh")
     state = sub.add_parser("state", help="pull or push the database on the state branch")
     actions = state.add_subparsers(dest="action")
     actions.add_parser("pull", help="restore the database from the state branch")
@@ -218,8 +232,44 @@ def _run_ingest(deps: Deps, force: bool) -> int:
     return 0
 
 
-def _run_job(deps: Deps, force: bool) -> int:
+def _run_backfill(deps: Deps, position_provider: PositionProvider, force: bool) -> int:
+    summary = run_backfill(
+        deps.store, deps.stats_provider, position_provider, deps.clock, deps.config, force
+    )
+    logging.getLogger("nba_bot.backfill").info(
+        "backfill: seasons=%s skipped=%s logs=%d positions=%d players_without_position=%d",
+        summary.seasons,
+        summary.skipped,
+        summary.logs,
+        summary.positions,
+        summary.players_without_position,
+    )
+    return 0
+
+
+def _run_positions(deps: Deps, position_provider: PositionProvider, force: bool) -> int:
+    count = refresh_positions(
+        deps.store,
+        position_provider,
+        deps.clock,
+        deps.config,
+        None if force else DEFAULT_MAX_AGE,
+    )
+    season = season_for(nba_date(deps.clock.now(), deps.config.league_tz))
+    logging.getLogger("nba_bot.positions").info("positions: season=%s items=%d", season, count)
+    return 0
+
+
+def _run_job(deps: Deps, command: str, force: bool) -> int:
+    position_provider = deps.position_provider
+    if command != "ingest" and position_provider is None:
+        print("config error: no position provider", file=sys.stderr)
+        return 2
     try:
+        if position_provider is not None and command == "backfill":
+            return _run_backfill(deps, position_provider, force)
+        if position_provider is not None and command == "positions":
+            return _run_positions(deps, position_provider, force)
         return _run_ingest(deps, force)
     except StoreError as exc:
         print(f"store error: {exc}", file=sys.stderr)
@@ -261,8 +311,8 @@ def main(argv: Sequence[str] | None = None, deps: Deps | None = None) -> int:
     if deps is not None:
         if args.command == "state":
             return _run_state(deps.config, args.action, getattr(args, "message", None))
-        if args.command == "ingest":
-            return _run_job(deps, args.force)
+        if args.command in ("ingest", "backfill", "positions"):
+            return _run_job(deps, args.command, args.force)
         return _run_probe(deps.config, args.save_dir)
     try:
         config = load_config(_config_path(), os.environ)
@@ -279,7 +329,7 @@ def main(argv: Sequence[str] | None = None, deps: Deps | None = None) -> int:
         print(f"store error: {exc}", file=sys.stderr)
         return 1
     try:
-        return _run_job(built, args.force)
+        return _run_job(built, args.command, args.force)
     finally:
         close = getattr(built.store, "close", None)
         if callable(close):
