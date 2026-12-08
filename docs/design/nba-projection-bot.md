@@ -299,6 +299,24 @@ Backfill workflow details (decision R30, TPM Q7 and the TPM's choices for ticket
 - docs/ops/backfill.md gives the same rule for a local run: after a failed `ingest` or
   `backfill`, still run `state push --message "backfill"`; after a failed `state pull`,
   stop.
+- **Runs from `main` only** (R34). The job has `if: github.ref == 'refs/heads/main'`, so a
+  dispatch with `--ref <other branch>` (or another branch picked in "Use workflow from")
+  is skipped and never writes `bot-data` with unreviewed code. Nothing needs a backfill on
+  a feature branch before merge: tests use fakes, and the probe (unguarded, read-only,
+  `contents: read`) is what checks the real sources from a feature branch. The same guard
+  goes on `pregame.yml` (feature 6) and `morning.yml` (feature 7); `probe.yml` and
+  `backtest.yml` (which never write `bot-data`) do not get it.
+- **When to start a backfill** (R34). GitHub keeps one pending run per concurrency group
+  and drops the older pending one when another queues, so a backfill holding `bot-state`
+  during game hours can make queued pregame or morning runs drop each other: posts are
+  skipped, never sent twice (the claim-push-send order and the lease are unchanged). The
+  design keeps the single `bot-state` group, because serializing every writer of
+  `bot-data` is what keeps the lease from failing mid-run; a separate group would only
+  trade dropped runs for failed pushes. Instead, docs/ops/backfill.md tells Jordan to
+  start a backfill (from Actions or locally) only between 04:00 and 12:59 UTC, when no
+  pregame or morning run is scheduled (the pregame crons run 14:05 to 03:35 UTC, the
+  morning ones at 14:00 and 17:00) and the 60-minute timeout ends before 14:00. The first
+  backfill happens before any scheduled workflow exists, so it can run at any time.
 
 **Backtest gate** (`backtest.yml`, on every `pull_request`; section 4.12, D28): reads the
 database from `bot-data` without pushing, runs the backtest for the pull request's code
@@ -332,10 +350,11 @@ duplicated.
 
 - The SQLite file lives at `state/nba_bot.sqlite3` in the runner. `state/` is in
   `.gitignore` on `main`.
-- `pull_state` runs `git fetch origin bot-data` and writes the file out of the fetched
-  commit with `git show`. If the branch does not exist yet, it leaves no file and the
-  store creates an empty database (first run bootstraps itself). It writes
-  `state/meta.json` with the pulled commit sha and the file's sha256.
+- `pull_state` fetches `refs/heads/bot-data` and writes the database file out of that one
+  commit with `git cat-file blob` (the exact steps are "Pull and push rules" below). If the
+  branch does not exist yet, it leaves no file and the store creates an empty database
+  (first run bootstraps itself). It writes `state/meta.json` with the pulled commit sha
+  and the file's sha256.
 - `push_state` does nothing if the file's sha256 is unchanged. Otherwise it builds a
   parentless commit with git plumbing (`hash-object -w`, `mktree`, `commit-tree`) and runs
   `git push --force-with-lease=refs/heads/bot-data:<pulled sha> origin <commit>:refs/heads/bot-data`.
@@ -362,13 +381,21 @@ stale database over the real one. Everything below fails closed.
      permission failure, git missing): raise `StatePullError` naming the git command and
      its stderr's last line. Only exit 2 means "no branch yet"; a builder must not treat
      any other failure that way.
-  3. Branch exists: `git fetch origin refs/heads/<branch>` (the full ref, so a tag with
-     the same name is never fetched instead), then `git cat-file blob FETCH_HEAD:<file
-     name>` (which refuses anything that is not a file, such as a directory) into a
-     temporary file in `db_path`'s directory, then rename it over `db_path`. Any non-zero
-     exit raises `StatePullError`, and the temporary file is removed. `remote_sha` is the
-     fetched commit (`git rev-parse FETCH_HEAD`), and it must be 40 lowercase hex
-     characters, else `StatePullError` (R33).
+  3. Branch exists, in this order (R33, R34):
+     1. `git fetch origin refs/heads/<branch>` (the full ref, so a tag with the same name
+        is never fetched instead).
+     2. `sha = git rev-parse FETCH_HEAD`, read **once**; it must be 40 lowercase hex
+        characters, else `StatePullError`. `FETCH_HEAD` is never read again: every later
+        command names `sha`, so another fetch in the same clone cannot pair one commit's
+        database with another commit's sha.
+     3. `git ls-tree <sha> -- <file name>` must print exactly one entry, of mode `100644`
+        and type `blob`; anything else (missing, a tree, a symlink `120000`, an executable
+        `100755`, a submodule) raises `StatePullError`. `push_state` only ever writes mode
+        `100644`, so any other mode means a commit the bot did not make.
+     4. `git cat-file blob <sha>:<file name>`; an empty result raises `StatePullError` (a
+        SQLite database is never empty, and the bot never pushes an empty file).
+     5. Write the bytes durably over `db_path` (see "Durable writes"); `remote_sha = sha`.
+     Any non-zero exit raises `StatePullError`, and the temporary file is removed.
   4. Branch does not exist: if a file already exists at `db_path`, raise `StatePullError`
      ("local database exists but <branch> does not; move it away first"); the design never
      publishes a database that did not come from the branch, and never deletes a local
@@ -395,17 +422,30 @@ stale database over the real one. Everything below fails closed.
      overwriting it. A plain push is never used.
   5. After a successful push, update `meta.json` to the new commit and sha256, so a second
      `state push` in the same run is a no-op or a correct lease.
-- **Filesystem errors** (R33). Every `OSError` inside `pull_state` (the `meta.json`
-  unlink, the `mkdir`, the temporary file's creation, write and rename, reading the
-  database to hash it, the `meta.json` write) becomes `StatePullError` chained `from` it;
-  inside `push_state` (reading the database, the `meta.json` rewrite) it becomes
-  `StatePushError`. The temporary file is created inside the cleanup `try`, so it is
-  removed (and its descriptor closed) on any failure. Failing closed is unchanged: a
-  failed pull writes no `meta.json`; if the `meta.json` rewrite after a successful push
+- **Filesystem errors** (R33, R34). Every `OSError` anywhere in `pull_state` becomes
+  `StatePullError`, and every `OSError` anywhere in `push_state` becomes `StatePushError`,
+  chained `from` it. Both functions have the same shape: one outer `OSError` handler
+  around the whole body (no second, narrower wrapper inside), so checks such as
+  `db_path.is_file()` (which raises for, say, a name that is too long) are covered too.
+  The one special message stays: if the `meta.json` rewrite after a successful push
   fails, the error says the commit was pushed but not recorded, and the old `meta.json`
-  makes the next push's lease fail rather than overwrite.
+  makes the next push's lease fail rather than overwrite. The temporary file is created
+  inside the cleanup `try`, so it is removed (and its descriptor closed) on any failure.
+  A failed pull writes no `meta.json`.
+- **Durable writes** (R34). The database and `meta.json` are each written to a temporary
+  file in the same directory, flushed and `os.fsync`ed, renamed over the target with
+  `os.replace`, and then the directory is `fsync`ed. `pull_state` writes `meta.json` only
+  after the database write has returned. So after a crash or power loss in the local
+  fallback, `meta.json` never records the real database's digest next to an empty or
+  partial database file, which a resumed push would otherwise publish with a passing
+  lease. Temporary files left by a hard kill (`.nba_bot.sqlite3.*`, `.meta.json.*`) are
+  not cleaned up: they are never read or pushed, `state/` is ignored by git, and runners
+  are discarded; docs/ops/backfill.md tells Jordan he can delete them.
 - **CLI** (4.10): `StatePullError` and `StatePushError` each print one stderr line
-  (`state error: <message>`, newlines replaced by spaces, no traceback) and return 1. In
+  (`state error: <message>`, newlines replaced by spaces, no traceback) and return 1. From
+  feature 6, every one-line error in the CLI goes through one helper,
+  `_one_line(text) = " ".join(text.splitlines())`, so every line break `str.splitlines`
+  recognizes (including VT, FF, NEL and U+2028) becomes a space (R34). In
   every workflow `state pull` is the first state step and nothing after a failed pull
   runs, so no job ever opens the store on an unpulled checkout in Actions.
 
@@ -3283,6 +3323,66 @@ only through `env:` or `if:` (2.3).
   code). It has no ordering constraint against ticket 08, which only adds the workflow and
   the doc and runs nothing; it must merge into `feature/projection-data` before the feature
   merges into `main`, and so before the first real backfill run that creates `bot-data`.
+- **R34. State branch and backfill hardening, round 2** (the reviewer rows for tickets
+  projection-data/08 and /09 in docs/factory/warnings.md; 2.3, 2.5, section 8 features 6
+  and 7). Eight points, in three groups.
+
+  **(a) Built in feature `projection-data` before it merges into `main`**, as one hardening
+  ticket (about 60 changed lines of code plus the workflow and doc edits). It must merge
+  before the feature's pull request into `main`, so before `bot-data` first exists:
+  1. **Read `FETCH_HEAD` once.** `pull_state` runs `rev-parse FETCH_HEAD` first, checks
+     its format, and names that sha in every later command (2.5 pull step 3). This is a
+     reproduced overwrite: a second fetch between the two reads pairs the old database
+     with the newer sha, the next push's lease passes, and the other writer's database is
+     replaced by an older one. An older database lacks recent `posts` rows, so it can let a
+     post be claimed and sent again, which breaks the never-twice rule. It is most likely in
+     the local fallback (an editor's auto-fetch), which may be the very first backfill.
+     So it cannot wait.
+  2. **Mode and size check.** `git ls-tree <sha> -- <name>` must show one `100644 blob`;
+     an empty blob is refused (2.5 pull step 3). It fails closed today in practice, but it
+     is two lines in the same function as point 1, and it makes "restores only the file the
+     bot pushed" exact.
+  3. **One `OSError` wrapper per function** around the whole `pull_state` and
+     `push_state` bodies, keeping the "pushed but not recorded" message (2.5 "Filesystem
+     errors"). Closes the `is_file()` traceback and removes the double layer.
+  4. **Durable writes:** `fsync` the temporary file before `os.replace` and the directory
+     after, and write `meta.json` only after the database (2.5 "Durable writes"). The
+     reviewer's own note shows why this is in (a) and not a nicety: in the local fallback,
+     a crash after a pull could leave an empty database beside a `meta.json` with the real
+     digest, and a resumed push would publish the empty file with a passing lease.
+     Cleaning up temporaries left by a hard kill is rejected (see (c)).
+  5. **The 2.5 opening bullet** now says `refs/heads/bot-data` and `git cat-file blob`.
+     A design text fix only; no ticket.
+  7. **`backfill.yml` runs from `main` only**, with a job-level `if: github.ref ==
+     'refs/heads/main'` (2.3). No reason exists to run the backfill on a feature branch
+     before merge. The probe stays unguarded and read-only, so Jordan can still run it on
+     `feature/projection-data`.
+  8. **docs/ops/backfill.md: when to start a backfill.** Start only between 04:00 and
+     12:59 UTC once the scheduled workflows exist; the single `bot-state` group stays (2.3).
+     The same ticket also makes the two small doc fixes from the ticket-08 review: look for
+     the line containing `players_without_position=`; and if the first local `state push`
+     fails for a reason other than the lease while `bot-data` does not exist yet, move
+     `state/nba_bot.sqlite3` aside and run the four commands again. It also adds one
+     sentence saying leftover `state/.nba_bot.sqlite3.*` and `state/.meta.json.*` files
+     from an interrupted run can be deleted.
+
+  **(b) Later features**, written into section 8 so the TPM picks them up there:
+  - point 7 continued: the same `main`-only guard on `pregame.yml` (feature 6
+    `pregame-posts`) and `morning.yml` (feature 7 `next-day-eval`);
+  - point 6: the CLI's `_one_line` helper, `" ".join(text.splitlines())`, used for every
+    one-line error (feature 6 `pregame-posts`, which adds the next CLI commands). It is
+    not in (a) because a two-line stderr message is cosmetic, not a safety problem, and
+    `cli.py` is where ticket 07 is being built now.
+
+  **(c) Rejected:** cleaning up temporary files left by a hard kill. They are never read or
+  pushed, `state/` is ignored by git, runners are discarded, and a cleanup that deletes
+  files by pattern next to the database is more risk than the clutter it removes. The
+  ops doc says they can be deleted by hand.
+
+  Point 8 is decided as guidance, not a separate concurrency group: a separate group
+  would let a backfill and a pregame run write `bot-data` at once, so one of them would
+  fail its lease. That also skips posts and never doubles them, so it gains nothing over
+  the guidance.
 
 ---
 
@@ -3439,7 +3539,10 @@ piece off).
 - `jobs/pregame.py` (published model posted, benchmarks stored, D16, D30) and
   `jobs/send.py`, with the `pregame` and `send` CLI commands; `Deps.publisher_factory`.
 - `.github/workflows/pregame.yml` (cron, concurrency group, dry-run input, the five steps
-  in section 2.3).
+  in section 2.3), with the job-level `if: github.ref == 'refs/heads/main'` guard (R34).
+- The CLI's `_one_line` helper (2.5 "CLI", R34), used by the probe, job-error and
+  state-error lines and by the new commands; closes the warnings row on the repeated
+  newline-replace chain.
 
 Suggested tickets: (1) pregame and out formatters; (2) webhook and console publishers;
 (3) plan_pregame with both models; (4) send_claimed and the CLI commands; (5) pregame
@@ -3458,7 +3561,8 @@ the backfill has run, and runs the workflow once with `dry_run`.
 - `messages.py` eval formatter with the footer (4.7).
 - `eval` CLI command.
 - `.github/workflows/morning.yml` (two crons, `--final` on the second, the `positions`
-  step, artifact backup).
+  step, artifact backup), with the job-level `if: github.ref == 'refs/heads/main'` guard
+  (R34).
 
 Suggested tickets: (1) migration 7, domain types, store additions; (2) key teammates and
 compute_results; (3) season, benchmark and teammate summaries; (4) eval formatter with
