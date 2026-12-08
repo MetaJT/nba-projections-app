@@ -44,3 +44,4 @@ One entry per ticket, added by the orchestrator when the ticket closes.
 | projection-data/06-state-branch-and-state-commands | projection-data | yes | 0 | no | None |
 | projection-data/07-backfill-and-positions-jobs | projection-data | yes | 0 | no | None |
 | projection-data/08-backfill-workflow-and-ops-doc | projection-data | yes | 0 | no | None |
+| projection-data/09-state-branch-hardening | projection-data | no | 1 | no | pre-approved by Jordan (standing approval): design R33 and this ticket |

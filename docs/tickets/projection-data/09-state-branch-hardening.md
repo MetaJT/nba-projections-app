@@ -1,7 +1,7 @@
 # 09: State branch hardening (sha formats, full-ref fetch, `cat-file blob`, filesystem errors)
 
 **Feature:** projection-data
-**Status:** todo
+**Status:** merged
 
 > Cut from design revision R33 (section 2.5 "Pull and push rules" and "Filesystem errors";
 > 7.5 R28 as amended and R33), which answers the ticket 06 reviewer's warnings. This ticket
