@@ -1,7 +1,7 @@
 # 08: `backfill.yml` and docs/ops/backfill.md
 
 **Feature:** projection-data
-**Status:** todo
+**Status:** merged
 
 ## Goal
 

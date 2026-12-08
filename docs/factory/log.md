@@ -43,3 +43,4 @@ One entry per ticket, added by the orchestrator when the ticket closes.
 | projection-data/05-backfill-config-and-probe-position-steps | projection-data | yes | 0 | no | None. The TPM amended the ticket once before validation, for 18 older tests the builder found it did not name |
 | projection-data/06-state-branch-and-state-commands | projection-data | yes | 0 | no | None |
 | projection-data/07-backfill-and-positions-jobs | projection-data | yes | 0 | no | None |
+| projection-data/08-backfill-workflow-and-ops-doc | projection-data | yes | 0 | no | None |
