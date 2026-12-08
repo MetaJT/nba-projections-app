@@ -25,6 +25,7 @@ from nba_bot.domain import (
     TeamSeasonStats,
 )
 from nba_bot.jobs.ingest import DEFAULT_MAX_AGE, run_ingest
+from nba_bot.ops.state_branch import StatePullError, StatePushError, pull_state, push_state
 from nba_bot.providers.base import ProviderError, StatsProvider, StatusProvider
 from nba_bot.providers.espn_status_provider import EspnStatusProvider, parse_injuries
 from nba_bot.providers.nba_api_provider import (
@@ -66,7 +67,7 @@ def build_deps(config: BotConfig) -> Deps:
     )
 
 
-def _build_parser() -> argparse.ArgumentParser:
+def _build_parser() -> tuple[argparse.ArgumentParser, argparse.ArgumentParser]:
     parser = argparse.ArgumentParser(prog="nba_bot", description="NBA projection bot.")
     parser.add_argument("--version", action="version", version=__version__)
     sub = parser.add_subparsers(dest="command")
@@ -76,7 +77,12 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     ingest = sub.add_parser("ingest", help="refresh the stored NBA data")
     ingest.add_argument("--force", action="store_true", help="refresh even if data is fresh")
-    return parser
+    state = sub.add_parser("state", help="pull or push the database on the state branch")
+    actions = state.add_subparsers(dest="action")
+    actions.add_parser("pull", help="restore the database from the state branch")
+    push = actions.add_parser("push", help="save a changed database to the state branch")
+    push.add_argument("--message", required=True, help="commit message for the state branch")
+    return parser, state
 
 
 def _config_path() -> Path:
@@ -224,9 +230,22 @@ def _run_job(deps: Deps, force: bool) -> int:
         return 1
 
 
+def _run_state(config: BotConfig, action: str, message: str | None) -> int:
+    try:
+        if action == "pull":
+            pull_state(Path.cwd(), config.state_branch, config.db_path)
+        else:
+            push_state(Path.cwd(), config.state_branch, config.db_path, message or "")
+    except (StatePullError, StatePushError) as exc:
+        text = str(exc).replace("\r\n", " ").replace("\n", " ").replace("\r", " ")
+        print(f"state error: {text}", file=sys.stderr)
+        return 1
+    return 0
+
+
 def main(argv: Sequence[str] | None = None, deps: Deps | None = None) -> int:
     """Run the CLI and return an exit code instead of raising SystemExit."""
-    parser = _build_parser()
+    parser, state_parser = _build_parser()
     try:
         args = parser.parse_args(argv)
     except SystemExit as exc:
@@ -235,8 +254,13 @@ def main(argv: Sequence[str] | None = None, deps: Deps | None = None) -> int:
     if args.command is None:
         parser.print_help(sys.stderr)
         return 2
+    if args.command == "state" and args.action is None:
+        state_parser.print_help(sys.stderr)
+        return 2
     logging.basicConfig(level=logging.INFO, stream=sys.stdout)
     if deps is not None:
+        if args.command == "state":
+            return _run_state(deps.config, args.action, getattr(args, "message", None))
         if args.command == "ingest":
             return _run_job(deps, args.force)
         return _run_probe(deps.config, args.save_dir)
@@ -245,6 +269,8 @@ def main(argv: Sequence[str] | None = None, deps: Deps | None = None) -> int:
     except ConfigError as exc:
         print(f"config error: {exc}", file=sys.stderr)
         return 2
+    if args.command == "state":
+        return _run_state(config, args.action, getattr(args, "message", None))
     if args.command == "probe":
         return _run_probe(config, args.save_dir)
     try:
