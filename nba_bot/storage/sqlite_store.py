@@ -236,7 +236,7 @@ def _store_errors[**P, R](
         except sqlite3.Error as exc:
             raise StoreError(f"{method.__name__}: {exc}") from exc
 
-    return wrapper  # type: ignore[return-value]
+    return cast(Callable[Concatenate["SqliteStore", P], R], wrapper)
 
 
 class SqliteStore:
