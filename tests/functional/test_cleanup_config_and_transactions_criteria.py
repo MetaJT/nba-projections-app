@@ -35,6 +35,7 @@ OLD_PARSED = {
     "season_type": "Regular Season",
     "posting": {"window_min_minutes": 45, "window_max_minutes": 75},
     "model": {"published": "baseline"},
+    "backfill": {"past_seasons": 3},
     "baseline": {
         "version": "1.0.0",
         "window_weights": {"last5": 0.5, "last15": 0.3, "season": 0.2},

@@ -539,7 +539,7 @@ def test_c20b_main_closes_store_it_opened(tmp_path: Path, monkeypatch: pytest.Mo
     assert holder["s"].closed is True
 
 
-def test_probe_unchanged_and_never_opens_store(
+def test_probe_never_opens_store_or_builds_deps(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     def forbidden(*a: object, **k: object) -> None:
@@ -550,6 +550,13 @@ def test_probe_unchanged_and_never_opens_store(
     monkeypatch.setattr(cli_mod, "build_deps", forbidden)
     monkeypatch.setattr(cli_mod, "SqliteStore", forbidden)
     _patch_nba_fetches(monkeypatch)
+    monkeypatch.setattr(
+        NbaApiStatsProvider,
+        "fetch_player_positions",
+        lambda s, season: _fx(
+            "player_index_2023-24.json" if season == "2023-24" else "player_index.json"
+        ),
+    )
     monkeypatch.setattr(
         EspnStatusProvider,
         "fetch_injuries",

@@ -27,6 +27,7 @@ from nba_bot.config import load_config
 from nba_bot.domain import (
     PlayerGameLog,
     PlayerInfo,
+    PlayerPosition,
     PlayerStatus,
     ScheduledGame,
     Team,
@@ -37,7 +38,9 @@ from nba_bot.providers.espn_status_provider import EspnStatusProvider, parse_inj
 from nba_bot.providers.nba_api_provider import (
     NbaApiStatsProvider,
     parse_player_game_logs,
+    parse_player_positions,
     parse_players,
+    parse_position,
     parse_schedule,
     parse_team_stats,
     parse_teams,
@@ -53,9 +56,13 @@ METHODS = [
     ("get_players", PlayerInfo),
     ("get_player_game_logs", PlayerGameLog),
     ("get_team_stats", TeamSeasonStats),
+    ("get_player_positions(2026-27)", PlayerPosition),
+    ("get_player_positions(2023-24)", PlayerPosition),
     ("get_statuses", PlayerStatus),
 ]
 SAVED = {
+    "nba_api/player_index.json",
+    "nba_api/player_index_2023-24.json",
     "nba_api/schedule_league_v2.json",
     "nba_api/common_all_players.json",
     "nba_api/league_game_log_players.json",
@@ -135,6 +142,16 @@ def calls(monkeypatch: pytest.MonkeyPatch) -> Calls:
         return real_teams(self)
 
     monkeypatch.setattr(NbaApiStatsProvider, "fetch_teams", teams)
+
+    def fetch_player_positions(self: object, season: str) -> Any:  # noqa: ANN401
+        seen.append(("fetch_player_positions", (season,)))
+        return load(
+            "nba_api/player_index_2023-24.json"
+            if season == "2023-24"
+            else "nba_api/player_index.json"
+        )
+
+    monkeypatch.setattr(NbaApiStatsProvider, "fetch_player_positions", fetch_player_positions)
     monkeypatch.setattr(SystemClock, "now", lambda self: NOW)
     return seen
 
@@ -274,6 +291,24 @@ def test_c6_padded_path_is_stripped_and_copy_loaded(
 # ---- Probe ---------------------------------------------------------------------------
 
 
+def _position_line(season: str, raw: dict[str, Any]) -> str:
+    """Build a get_player_positions line by hand from a raw PlayerIndex response (Scope item 3)."""
+    result_set = next(r for r in raw["resultSets"] if r["name"] == "PlayerIndex")
+    col = result_set["headers"].index("POSITION")
+    texts = [json.dumps(row[col]) for row in result_set["rowSet"]]
+    counts: dict[str, int] = {}
+    for text in texts:
+        counts[text] = counts.get(text, 0) + 1
+    ordered = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
+    unparsed = sum(1 for row in result_set["rowSet"] if parse_position(row[col] or "") == ())
+    names = ", ".join(f.name for f in dataclasses.fields(PlayerPosition))
+    listed = ", ".join(f"{t}={n}" for t, n in ordered)
+    return (
+        f"get_player_positions({season}): {len(parse_player_positions(raw, season))} rows; "
+        f"fields: {names}; positions: {listed}; unparsed: {unparsed}"
+    )
+
+
 def _expected_lines() -> list[str]:
     cfg = load_config(ROOT / "config" / "bot.toml", {})
     season = "2026-27"
@@ -295,6 +330,12 @@ def _expected_lines() -> list[str]:
     }
     out = []
     for name, element in METHODS:
+        if name == "get_player_positions(2026-27)":
+            out.append(_position_line("2026-27", load("nba_api/player_index.json")))
+            continue
+        if name == "get_player_positions(2023-24)":
+            out.append(_position_line("2023-24", load("nba_api/player_index_2023-24.json")))
+            continue
         names = ", ".join(f.name for f in dataclasses.fields(element))
         out.append(f"{name}: {len(rows[name])} rows; fields: {names}")
     return out
@@ -321,6 +362,10 @@ def test_c7_each_networked_fetch_called_exactly_once(
     """
     assert main(["probe"]) == 0
     names = [c[0] for c in calls]
+    assert [c[1] for c in calls if c[0] == "fetch_player_positions"] == [
+        ("2026-27",),
+        ("2023-24",),
+    ]
     for n in (
         "fetch_schedule",
         "fetch_players",
@@ -375,7 +420,7 @@ def test_c8_espn_provider_built_with_the_clock(
     assert isinstance(seen[0], SystemClock)
 
 
-def test_c9_save_dir_writes_exactly_the_six_raw_files(
+def test_c9_save_dir_writes_exactly_the_eight_raw_files(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], calls: Calls
 ) -> None:
     """Criterion 9."""
