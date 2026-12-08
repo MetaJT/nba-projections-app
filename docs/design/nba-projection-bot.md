@@ -283,6 +283,23 @@ same four commands from his own clone (docs/ops/backfill.md). A local run can co
 with a scheduled run; then `state push` fails its lease and nothing is lost, and he runs
 the four commands again (the backfill skips seasons already stored).
 
+Backfill workflow details (decision R30, TPM Q7 and the TPM's choices for ticket 08):
+
+- **`force` input:** `type: boolean`, `default: false`. It reaches the shell only through
+  `env:` or an `if:` condition, never through `${{ }}` inside a `run:`; `--force` is added
+  only when it is true.
+- **`state push` runs when `ingest` or `backfill` fails**, provided `state pull`
+  succeeded: the pull step has `id: pull` and the push step has
+  `if: ${{ !cancelled() && steps.pull.outcome == 'success' }}`. `run_backfill` stores and marks every season that succeeded before it
+  re-raises (4.6 rule 4), and `ingest` writes each resource that succeeded, so pushing
+  keeps that work and a rerun fetches only what failed. This is safe: the store commits
+  per call, so the file is never half-written, and the push still uses the lease. The job
+  still ends red, because the failed step failed. If `state pull` failed, nothing after it
+  runs (the default), so a database that was not pulled is never pushed (R27).
+- docs/ops/backfill.md gives the same rule for a local run: after a failed `ingest` or
+  `backfill`, still run `state push --message "backfill"`; after a failed `state pull`,
+  stop.
+
 **Backtest gate** (`backtest.yml`, on every `pull_request`; section 4.12, D28): reads the
 database from `bot-data` without pushing, runs the backtest for the pull request's code
 and config and for its base branch's code and config, and fails if the pull request
@@ -327,6 +344,54 @@ duplicated.
   variables (`nba-bot`, `nba-bot@users.noreply.github.com`).
 - Workflows grant `permissions: contents: write` so `GITHUB_TOKEN` can push to `bot-data`.
   Pushes made with `GITHUB_TOKEN` do not trigger other workflows.
+
+**Pull and push rules** (decisions R26 to R28, TPM Q3 to Q5, added 2026-12-07 for feature
+4). The one outcome these rules exist to prevent is a push that publishes an empty or
+stale database over the real one. Everything below fails closed.
+
+- **Where things are.** `repo_dir` is the current working directory for the `state`
+  commands. `meta.json` sits in `db_path`'s directory (`state/meta.json` for the default
+  path) and holds exactly `{"branch": <branch>, "remote_sha": <sha or null>,
+  "db_sha256": <hex or null>}`.
+- **`pull_state`, in this order** (R27):
+  1. Delete `meta.json` if it exists, before any git call. So after any failure there is
+     no `meta.json`, and `push_state` refuses (below).
+  2. Ask whether the branch exists: `git ls-remote --exit-code --heads origin
+     refs/heads/<branch>`. Exit 0: it exists. Exit 2 (git's "no matching ref"): it does
+     not. Any other exit (no `origin` remote, network failure, authentication or
+     permission failure, git missing): raise `StatePullError` naming the git command and
+     its stderr's last line. Only exit 2 means "no branch yet"; a builder must not treat
+     any other failure that way.
+  3. Branch exists: `git fetch origin <branch>`, then `git show FETCH_HEAD:<file name>`
+     into a temporary file in `db_path`'s directory, then rename it over `db_path`. Any
+     non-zero exit raises `StatePullError`, and the temporary file is removed. `remote_sha`
+     is the fetched commit (`git rev-parse FETCH_HEAD`).
+  4. Branch does not exist: if a file already exists at `db_path`, raise `StatePullError`
+     ("local database exists but <branch> does not; move it away first"); the design never
+     publishes a database that did not come from the branch, and never deletes a local
+     file. Otherwise leave no file (the first run's store creates an empty database).
+  5. Write `meta.json` (with `db_sha256` of the written file, or null), then return
+     `StateMeta`.
+- **`push_state`** (R26, R28):
+  1. Read `meta.json`. Missing, not valid JSON, missing a key, or a `branch` that differs
+     from the `branch` argument: raise `StatePushError` ("no state pull for <branch> in
+     this checkout"); no git call.
+  2. No file at `db_path`: raise `StatePushError` ("no database to push"); no git call. A
+     run that pulled and then wrote nothing has nothing to publish, and a missing file
+     after a pull that wrote one means something removed it.
+  3. File sha256 equal to `meta.db_sha256`: return `False`, no git call.
+  4. Otherwise build the parentless commit and push with
+     `--force-with-lease=refs/heads/<branch>:<remote_sha>`. When `remote_sha` is null (the
+     pull found no branch), the lease is `--force-with-lease=refs/heads/<branch>:` with an
+     empty expected value, which git reads as "the branch must not exist": if anyone
+     created the branch after the pull, the push fails with `StatePushError` instead of
+     overwriting it. A plain push is never used.
+  5. After a successful push, update `meta.json` to the new commit and sha256, so a second
+     `state push` in the same run is a no-op or a correct lease.
+- **CLI** (4.10): `StatePullError` and `StatePushError` each print one stderr line
+  (`state error: <message>`, newlines replaced by spaces, no traceback) and return 1. In
+  every workflow `state pull` is the first state step and nothing after a failed pull
+  runs, so no job ever opens the store on an unpulled checkout in Actions.
 
 ### 2.6 CI gates and the deploy path
 
@@ -977,6 +1042,14 @@ def previous_seasons(season: str, count: int) -> list[str]: ...
 # count 0 -> []; a malformed season string -> ValueError
 ```
 
+`previous_seasons` input rules (decision R24, TPM Q1). A season string is well formed only
+if it matches `^\d{4}-\d{2}$` and its second part equals `(first + 1) % 100`, written with
+two digits; so `"2026-27"` and `"1999-00"` are valid, and `"2026-28"`, `"2026-2027"`,
+`"26-27"`, `"2026_27"`, `" 2026-27"` and `""` raise `ValueError` naming the string. A
+negative `count` raises `ValueError`; `0` returns `[]`. Both checks run before anything is
+computed. A wrong-shaped season is a caller bug (every season in the bot comes from
+`season_for`), and an empty list for a negative count would hide it.
+
 ### 4.3 Data providers (`nba_bot/providers/base.py`)
 
 ```python
@@ -1232,7 +1305,9 @@ TPM, since the call count and spacing change.
    source order kept. So `"F-C"` gives `(F, C)`, `"Guard-Forward"` gives `(G, F)`, `"C"`
    gives `(C,)`. An empty or null text, or any part that does not map, gives `()`.
 3. A row whose position gives `()` is skipped. One WARNING per call gives the count of
-   skipped rows (not one per row; many inactive players have no position).
+   skipped rows (not one per row; many inactive players have no position). The WARNING is
+   logged only when the count is above 0; a call that skips nothing logs nothing (decision
+   R31, TPM Q8).
 4. A `PERSON_ID` listed twice: the first row wins.
 
 **Two positions** (D18). A player listed at two positions belongs to both groups with
@@ -1247,6 +1322,21 @@ projected player has none, only the team number is used.
 response (`nba_api/player_index.json` and `nba_api/player_index_<season>.json`) and
 printing, besides the row count and fields, the distinct `POSITION` texts with counts and
 how many rows parse to `()`. Jordan reads that output to settle 7.3 item 3.
+
+Probe details (decision R25, TPM Q2 and the TPM's choices for ticket 05):
+
+- **Labels.** Each step's label is `get_player_positions(<season>)`, used both in its
+  output line and in a `probe failed:` line.
+- **Output line**, exactly:
+  `get_player_positions(<season>): <n> rows; fields: player_id, position_raw, groups, season; positions: <text>=<count>, ...; unparsed: <k>`
+  where `<n>` is `len(parse_player_positions(raw, season))`; the `positions` list holds
+  every distinct raw `POSITION` value of the result set, each written with `json.dumps`
+  (so `"F-C"`, `""`, `null`), ordered by count descending, then by that written text
+  ascending; `<k>` counts rows whose `POSITION` parses to `()`, null included.
+- **No past seasons.** With `backfill_past_seasons = 0` the oldest-season step does not
+  run: no line, no `probe failed:` line, no saved file, and it does not affect the exit
+  code; the probe prints the other seven lines. There is no past season to check, so a
+  skip is the true result, and failing would make a valid config look broken.
 
 ### 4.4 Storage (`nba_bot/storage/base.py`)
 
@@ -1921,8 +2011,10 @@ def plan_eval(store: Store, clock: Clock, config: BotConfig, run_id: str, final_
 # jobs/backfill.py (feature 4, D26)
 @dataclass(frozen=True)
 class BackfillSummary:
-    seasons: tuple[str, ...]            # past seasons attempted, oldest first
-    skipped: tuple[str, ...]            # resources skipped because fetch_log has them
+    seasons: tuple[str, ...]            # every past season the run covered, oldest first, whether
+                                        # fetched or skipped: always previous_seasons(...) reversed (R29)
+    skipped: tuple[str, ...]            # resource names skipped because fetch_log has them,
+                                        # e.g. "game_logs:2023-24", in the order they were met
     logs: int; positions: int           # items returned by the provider (R23 rule 5 style)
     players_without_position: int       # distinct players in the backfilled seasons' logs with no stored position
 
@@ -2010,10 +2102,22 @@ R23's skip check, call order and summary stay as built.
    whether the position source covers past seasons (7.3 item 3).
 6. It does not touch the current season's game logs (that is `run_ingest`). The `backfill`
    command runs `ingest` first only in the workflow (2.3), not inside the job.
+7. **`seasons`** (decision R29, TPM Q6) lists every past season the run covered, oldest
+   first, including a season whose resources were all skipped; it equals
+   `tuple(reversed(previous_seasons(season, config.backfill_past_seasons)))` on every run
+   that returns. `skipped` tells which resources were not fetched. So a rerun's summary
+   still says which seasons the database is meant to hold, and `seasons` never depends on
+   `fetch_log`. With `past_seasons = 0`, `seasons == ()`.
+
+**Command output** (the TPM's choice, confirmed). The `backfill` and `positions` commands
+each log exactly one INFO record with the result on success: `backfill` the summary's
+`seasons`, `skipped`, `logs`, `positions` and `players_without_position`; `positions` the
+season and the item count (0 when skipped). Failures follow 4.10 (one stderr line, exit 1).
 
 Testable: with a fake provider and `past_seasons = 3` at `2026-12-07T15:00:00+00:00`, logs
 are requested for `"2023-24"`, `"2024-25"`, `"2025-26"` in that order and positions for
-those three and `"2026-27"`; a second run without `force` makes no provider call; with
+those three and `"2026-27"`; a second run without `force` makes no provider call and returns
+`seasons == ("2023-24", "2024-25", "2025-26")` with all seven resources in `skipped`; with
 `get_player_game_logs("2024-25", ...)` raising, the other two seasons are stored and
 marked and that error is re-raised.
 
@@ -2165,10 +2269,18 @@ non-2xx response, timeout, or connection error raises `PublishError` immediately
 @dataclass(frozen=True)
 class StateMeta: remote_sha: str | None; db_sha256: str | None
 
+class StatePullError(Exception): ...     # added 2026-12-07 (R27)
+class StatePushError(Exception): ...
+
 def pull_state(repo_dir: Path, branch: str, db_path: Path) -> StateMeta: ...   # also writes meta.json
+# raises StatePullError for any git failure other than "branch does not exist" (2.5 rules)
 def push_state(repo_dir: Path, branch: str, db_path: Path, message: str) -> bool: ...
-# returns False if unchanged; raises StatePushError if the push or lease fails
+# returns False if unchanged; raises StatePushError if meta.json or the database is
+# missing, or the push or lease fails (2.5 rules)
 ```
+
+Neither function changes `repo_dir`'s checked-out branch, `HEAD`, index or working tree,
+or creates a local branch.
 
 ### 4.10 CLI (`nba_bot/cli.py`)
 
@@ -2213,6 +2325,12 @@ Exit codes: 0 success (including "nothing to do"), 1 a job or send failure, 2 us
 config error (for example `send` without `DISCORD_WEBHOOK_URL` and without `--dry-run`).
 `main([])` (no subcommand, and `state` with no action) prints the help text to stderr and
 returns 2, like any other usage error; it does not build `Deps` or open the store.
+`state pull` and `state push` (feature 4) run with the current working directory as
+`repo_dir`, `branch = config.state_branch` and `db_path = config.db_path` (from
+`deps.config` when `deps` is given); they never open the store or call `build_deps`,
+because a store opened before a pull creates an empty database file. `--message` is
+required for `push`. `StatePullError` and `StatePushError` print one stderr line
+`state error: <message>` and return 1 (2.5, R27).
 `--help` and `--version` still print to stdout and return 0. This replaces the scaffold's
 `return 0` for no arguments and is built with the first subcommand in feature 3
 (decision R9).
@@ -3070,6 +3188,41 @@ Added 2026-11-29 to answer the TPM's feature 3 questions Q1 to Q5
   re-raised after each failure is logged; the CLI prints `provider error: <message>` on one
   stderr line and exits 1. Added: a `StoreError` stops ingest at once (it is not a
   per-resource failure).
+
+Added 2026-12-07 to answer the TPM's feature 4 questions Q1 to Q8
+(docs/tickets/projection-data/README.md). The rules are in the sections named. The TPM's
+other choices for feature 4 are confirmed as written: the probe line form and the
+`get_player_positions(<season>)` labels (4.3), `meta.json` in `db_path`'s directory and the
+current working directory as `repo_dir` (2.5, 4.10), one INFO summary record for `backfill`
+and `positions` (4.6), and the `force` input defaulting to false and reaching the shell
+only through `env:` or `if:` (2.3).
+
+- **R24. `previous_seasons` input** (Q1; 4.2). Well formed means `YYYY-YY` with the second
+  part the next year mod 100; `"2026-28"` is malformed. A negative `count` raises
+  `ValueError`. Both are caller bugs, so they fail loudly.
+- **R25. Probe with no past seasons** (Q2; 4.3). The oldest-season step is skipped: no line,
+  no file, no effect on the exit code. Nothing exists to check, and a valid config must not
+  make the probe fail.
+- **R26. Lease when no branch was found** (Q3; 2.5). `--force-with-lease=refs/heads/<branch>:`
+  (empty expected value: the branch must not exist), never a plain push, so a branch created
+  by another writer after the pull makes the push fail instead of being overwritten.
+- **R27. Pull failures fail closed** (Q5; 2.5, 4.9, 4.10). The branch's existence is read
+  with `git ls-remote --exit-code`, and only exit 2 means "no branch yet"; every other git
+  failure raises the new `StatePullError` (CLI exit 1, `state error:` line). `pull_state`
+  deletes `meta.json` before any git call and writes it only on success, and refuses when
+  the branch is absent but a local database exists. With R28, a pull that failed for any
+  reason can never be followed by a push, so an empty or stale database is never published
+  over the real one.
+- **R28. Push without a pull** (Q4; 2.5). A missing or unreadable `meta.json`, one for
+  another branch, or a missing database file raises `StatePushError` before any git call.
+  `meta.json` gains a `branch` key and is updated after a successful push.
+- **R29. `BackfillSummary.seasons`** (Q6; 4.6). Every past season covered, fetched or
+  skipped; `skipped` says which resources were not fetched.
+- **R30. Push after a failed ingest or backfill** (Q7; 2.3). `backfill.yml` runs
+  `state push` whenever `state pull` succeeded and the run was not cancelled, so the
+  seasons that succeeded are kept; the job still ends red. Safe because the store commits
+  per call and the push keeps its lease.
+- **R31. Skipped-rows WARNING** (Q8; 4.3). Logged only when at least one row was skipped.
 
 ---
 
