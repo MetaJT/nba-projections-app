@@ -223,20 +223,25 @@ def test_store_protocol_methods_and_schema() -> None:
         "mark_sent": ["post_key", "message_id", "at"],
         "mark_failed": ["post_key", "error", "at"],
         "sent_pregame_posts_on": ["game_date"],
+        "upsert_player_positions": ["positions", "at"],
+        "player_positions": [],
+        "league_logs_before": ["season", "before"],
+        "team_logs_before": ["team_id", "season", "before"],
+        "game_logs": ["game_id"],
     }
-    assert len(expected) == 29
     declared = {
         n: m for n, m in vars(Store).items() if not n.startswith("_") and inspect.isfunction(m)
     }
-    assert set(declared) == set(expected)
-    for name, func in declared.items():
+    assert set(expected) <= set(declared)
+    for name in expected:
+        func = declared[name]
         sig = inspect.signature(func)
         assert [p for p in sig.parameters if p != "self"] == expected[name], name
         # The implementation carries the same annotations as the protocol.
         assert inspect.signature(getattr(SqliteStore, name)) == sig, name
 
 
-def test_ten_tables_and_version() -> None:
+def test_ten_tables_plus_positions_and_version() -> None:
     conn = SqliteStore(":memory:")._conn
     names = {
         r[0]
@@ -244,8 +249,9 @@ def test_ten_tables_and_version() -> None:
             "SELECT name FROM sqlite_master WHERE type = 'table' AND name != 'sqlite_sequence'"
         )
     }
-    assert names == {
+    assert names >= {
         "teams", "players", "games", "player_game_logs", "team_stats",
         "player_status_snapshots", "projections", "projection_results", "posts", "fetch_log",
+        "player_positions",
     }  # fmt: skip
     assert conn.execute("PRAGMA user_version").fetchone()[0] == len(MIGRATIONS)

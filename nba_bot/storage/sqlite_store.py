@@ -13,7 +13,9 @@ from nba_bot.domain import (
     GameStatus,
     PlayerGameLog,
     PlayerInfo,
+    PlayerPosition,
     PlayerStatus,
+    PositionGroup,
     PostKind,
     PostStatus,
     Projection,
@@ -693,3 +695,66 @@ class SqliteStore:
             (PostKind.PREGAME.value, PostStatus.SENT.value, game_date.isoformat()),
         ).fetchall()
         return [_post_from_row(r) for r in rows]
+
+    @_store_errors
+    def upsert_player_positions(self, positions: Sequence[PlayerPosition], at: datetime) -> None:
+        for position in positions:
+            if not position.groups:
+                raise ValueError(f"player {position.player_id} has no position groups")
+        stamp = _to_text(at, "at")
+        rows = [
+            (p.player_id, p.position_raw, ",".join(g.value for g in p.groups), p.season, stamp)
+            for p in positions
+        ]
+        with self._transaction():
+            self._conn.executemany(
+                "INSERT INTO player_positions (player_id, position_raw, groups, season, "
+                "updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(player_id) DO UPDATE SET "
+                "position_raw = excluded.position_raw, groups = excluded.groups, "
+                "season = excluded.season, updated_at = excluded.updated_at "
+                "WHERE excluded.season >= player_positions.season",
+                rows,
+            )
+
+    @_store_errors
+    def player_positions(self) -> dict[int, PlayerPosition]:
+        rows = self._conn.execute(
+            "SELECT player_id, position_raw, groups, season FROM player_positions"
+        ).fetchall()
+        return {
+            _int(r[0]): PlayerPosition(
+                _int(r[0]),
+                str(r[1]),
+                tuple(PositionGroup(g) for g in str(r[2]).split(",")),
+                str(r[3]),
+            )
+            for r in rows
+        }
+
+    @_store_errors
+    def league_logs_before(self, season: str, before: date) -> list[PlayerGameLog]:
+        rows = self._conn.execute(
+            f"SELECT {_LOG_COLUMNS} FROM player_game_logs WHERE season = ? AND game_date < ? "
+            "ORDER BY game_date, game_id, player_id",
+            (season, before.isoformat()),
+        ).fetchall()
+        return [_log_from_row(r) for r in rows]
+
+    @_store_errors
+    def team_logs_before(self, team_id: int, season: str, before: date) -> list[PlayerGameLog]:
+        rows = self._conn.execute(
+            f"SELECT {_LOG_COLUMNS} FROM player_game_logs "
+            "WHERE team_id = ? AND season = ? AND game_date < ? "
+            "ORDER BY game_date DESC, game_id DESC, player_id",
+            (team_id, season, before.isoformat()),
+        ).fetchall()
+        return [_log_from_row(r) for r in rows]
+
+    @_store_errors
+    def game_logs(self, game_id: str) -> list[PlayerGameLog]:
+        rows = self._conn.execute(
+            f"SELECT {_LOG_COLUMNS} FROM player_game_logs WHERE game_id = ? "
+            "ORDER BY team_id, player_id",
+            (game_id,),
+        ).fetchall()
+        return [_log_from_row(r) for r in rows]

@@ -125,3 +125,17 @@ class Projection:
     stats: StatLine
     expected_minutes: float
     details: Mapping[str, float]
+
+
+class PositionGroup(StrEnum):
+    GUARD = "G"
+    FORWARD = "F"
+    CENTER = "C"
+
+
+@dataclass(frozen=True)
+class PlayerPosition:
+    player_id: int
+    position_raw: str
+    groups: tuple[PositionGroup, ...]
+    season: str
