@@ -177,3 +177,4 @@
 {"ticket": "06-state-branch-and-state-commands", "feature": "projection-data", "worker": "validator", "model": "sonnet", "round": 1, "result": "passed", "reason": null, "started_at": "2026-12-08T02:01:45Z", "ended_at": "2026-12-08T02:14:40Z"}
 {"ticket": "06-state-branch-and-state-commands", "feature": "projection-data", "worker": "reviewer", "model": "opus", "round": 1, "result": "passed", "reason": null, "started_at": "2026-12-08T02:16:00Z", "ended_at": "2026-12-08T02:22:30Z"}
 {"ticket": null, "feature": "projection-data", "worker": "architect", "model": "opus", "round": 1, "result": "passed", "reason": null, "started_at": "2026-12-08T02:24:40Z", "ended_at": "2026-12-08T02:25:40Z"}
+{"ticket": "09-state-branch-hardening", "feature": "projection-data", "worker": "tpm", "model": "opus", "round": 1, "result": "passed", "reason": null, "started_at": "2026-12-08T02:27:00Z", "ended_at": "2026-12-08T02:28:32Z"}
