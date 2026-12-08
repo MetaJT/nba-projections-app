@@ -4,8 +4,10 @@ import hashlib
 import json
 import os
 import subprocess
+import tempfile
 from collections.abc import Callable
 from pathlib import Path
+from typing import BinaryIO
 
 import pytest
 
@@ -219,7 +221,9 @@ def test_pull_when_branch_has_no_database_file_raises_keeps_old_file_and_leaves_
     repos.publish(b"other", name="other.bin")
     repos.db.parent.mkdir()
     repos.db.write_bytes(b"known")
-    with pytest.raises(StatePullError, match=r"^git show FETCH_HEAD:nba_bot.sqlite3 failed"):
+    with pytest.raises(
+        StatePullError, match=r"^git cat-file blob FETCH_HEAD:nba_bot.sqlite3 failed"
+    ):
         pull_state(repos.work, BRANCH, repos.db)
     assert repos.db.read_bytes() == b"known"
     assert not repos.meta.exists()
@@ -234,12 +238,12 @@ def test_pull_when_fetch_fails_raises_pull_error_for_fetch(
 
     def fail_fetch(repo_dir: Path, args: list[str], *a: object, **k: object) -> object:
         if args[0] == "fetch":
-            return state_branch._Result("git fetch origin bot-data", 1, b"", "boom\n")
+            return state_branch._Result("git fetch origin refs/heads/bot-data", 1, b"", "boom\n")
         return real(repo_dir, args)
 
     monkeypatch.setattr(state_branch, "_git", fail_fetch)
     with pytest.raises(
-        StatePullError, match=r"^git fetch origin bot-data failed \(exit 1\): boom$"
+        StatePullError, match=r"^git fetch origin refs/heads/bot-data failed \(exit 1\): boom$"
     ):
         pull_state(repos.work, BRANCH, repos.db)
     assert not repos.meta.exists()
@@ -456,3 +460,392 @@ def test_push_when_a_git_plumbing_step_fails_raises_push_error_and_pushes_nothin
     with pytest.raises(StatePushError, match=r"^git mktree failed \(exit 128\): last line$"):
         push_state(repos.work, BRANCH, repos.db, "m")
     assert repos.remote_sha() is None
+
+
+# ---- R33 hardening (ticket projection-data/09) ----
+#
+# Sample data labels: SHA_A and SHA_B below are hand-made 40-character values and
+# DIGEST_A a hand-made 64-character value, used only where no real commit is needed.
+
+SHA_A = "a" * 40
+DIGEST_A = "b" * 64
+
+
+def real_sha_state(repos: Repos) -> str:
+    """Publish and pull a real commit, then change the database; return the real sha."""
+    sha = repos.publish(DB_BYTES)
+    pull_state(repos.work, BRANCH, repos.db)
+    repos.db.write_bytes(b"changed")
+    return sha
+
+
+def write_meta_file(repos: Repos, remote_sha: object, db_sha256: object) -> None:
+    repos.meta.write_text(
+        json.dumps({"branch": BRANCH, "remote_sha": remote_sha, "db_sha256": db_sha256})
+    )
+
+
+BAD_REMOTE_SHAS: dict[str, Callable[[str], object]] = {
+    "FETCH_HEAD": lambda sha: "FETCH_HEAD",
+    "full-ref": lambda sha: "refs/heads/bot-data",
+    "HEAD": lambda sha: "HEAD",
+    "7-char-prefix": lambda sha: sha[:7],
+    "upper-case": lambda sha: sha.upper(),
+    "39-chars": lambda sha: sha[:39],
+    "41-chars": lambda sha: sha + "a",
+    "zero": lambda sha: 0,
+    "false": lambda sha: False,
+    "true": lambda sha: True,
+    "list": lambda sha: [sha],
+}
+
+
+@pytest.mark.parametrize("make", BAD_REMOTE_SHAS.values(), ids=BAD_REMOTE_SHAS.keys())
+def test_push_with_a_malformed_remote_sha_raises_makes_no_git_call_and_keeps_remote(
+    repos: Repos, git_calls: list[list[str]], make: Callable[[str], object]
+) -> None:
+    sha = real_sha_state(repos)
+    write_meta_file(repos, make(sha), None)
+    calls_before = len(git_calls)
+    with pytest.raises(StatePushError, match=r"^no state pull for bot-data in this checkout$"):
+        push_state(repos.work, BRANCH, repos.db, "m")
+    assert len(git_calls) == calls_before
+    assert repos.remote_sha() == sha
+
+
+BAD_DIGESTS: dict[str, object] = {
+    "63-chars": "b" * 63,
+    "65-chars": "b" * 65,
+    "upper-case": "B" * 64,
+    "abc": "abc",
+    "zero": 0,
+    "false": False,
+}
+
+
+@pytest.mark.parametrize("bad", BAD_DIGESTS.values(), ids=BAD_DIGESTS.keys())
+def test_push_with_a_malformed_db_sha256_raises_and_makes_no_git_call(
+    repos: Repos, git_calls: list[list[str]], bad: object
+) -> None:
+    repos.db.parent.mkdir()
+    repos.db.write_bytes(DB_BYTES)
+    write_meta_file(repos, None, bad)
+    with pytest.raises(StatePushError, match=r"^no state pull for bot-data in this checkout$"):
+        push_state(repos.work, BRANCH, repos.db, "m")
+    assert git_calls == []
+
+
+def test_push_with_fetch_head_edited_into_meta_cannot_overwrite_a_newer_commit(
+    repos: Repos, git_calls: list[list[str]]
+) -> None:
+    real_sha_state(repos)
+    theirs = repos.publish(b"theirs")
+    git(repos.work, "fetch", "origin", f"refs/heads/{BRANCH}")  # FETCH_HEAD now points at theirs
+    write_meta_file(repos, "FETCH_HEAD", hashlib.sha256(DB_BYTES).hexdigest())
+    calls_before = len(git_calls)
+    with pytest.raises(StatePushError):
+        push_state(repos.work, BRANCH, repos.db, "m")
+    assert len(git_calls) == calls_before
+    assert repos.remote_sha() == theirs
+
+
+def test_push_accepts_the_real_40_and_64_character_values_the_pull_wrote(repos: Repos) -> None:
+    sha = real_sha_state(repos)
+    meta = read_meta(repos.meta)
+    assert isinstance(meta, dict) and meta["remote_sha"] == sha
+    assert push_state(repos.work, BRANCH, repos.db, "m") is True
+    assert repos.remote_sha() not in (None, sha)
+
+
+def test_first_push_after_a_no_branch_pull_still_creates_the_branch(repos: Repos) -> None:
+    pulled_with_db(repos)
+    assert read_meta(repos.meta) == {"branch": BRANCH, "remote_sha": None, "db_sha256": None}
+    assert push_state(repos.work, BRANCH, repos.db, "m") is True
+    assert repos.remote_sha() is not None
+
+
+FAKE_REV_PARSE: dict[str, Callable[[str], str]] = {
+    "name": lambda sha: "FETCH_HEAD\n",
+    "7-chars": lambda sha: sha[:7] + "\n",
+    "upper-case": lambda sha: sha.upper() + "\n",
+}
+
+
+@pytest.mark.parametrize("fake", FAKE_REV_PARSE.values(), ids=FAKE_REV_PARSE.keys())
+def test_pull_with_a_malformed_rev_parse_result_raises_and_leaves_only_the_old_database(
+    repos: Repos, monkeypatch: pytest.MonkeyPatch, fake: Callable[[str], str]
+) -> None:
+    repos.publish(DB_BYTES)
+    repos.db.parent.mkdir()
+    repos.db.write_bytes(b"known")
+    real = state_branch._git
+
+    def wrapped(
+        repo_dir: Path,
+        args: list[str],
+        stdin: str | None = None,
+        env: dict[str, str] | None = None,
+    ) -> state_branch._Result:
+        done = real(repo_dir, args, stdin, env)
+        if args == ["rev-parse", "FETCH_HEAD"]:
+            text = fake(done.stdout.decode().strip())
+            return state_branch._Result(done.command, 0, text.encode(), "")
+        return done
+
+    monkeypatch.setattr(state_branch, "_git", wrapped)
+    with pytest.raises(StatePullError):
+        pull_state(repos.work, BRANCH, repos.db)
+    assert repos.db.read_bytes() == b"known"
+    assert not repos.meta.exists()
+    assert [p.name for p in repos.db.parent.iterdir()] == ["nba_bot.sqlite3"]
+
+
+def test_pull_restores_the_branch_and_never_a_same_named_tag(
+    repos: Repos, git_calls: list[list[str]]
+) -> None:
+    branch_sha = repos.publish(b"V1")
+    other = repos.work.parent / "tagger"
+    subprocess.run(["git", "init", "-q", "-b", "x", str(other)], check=True)
+    (other / "nba_bot.sqlite3").write_bytes(b"V2")
+    git(other, "add", "nba_bot.sqlite3")
+    git(other, "commit", "-q", "-m", "tagged")
+    git(other, "push", "-q", str(repos.origin), f"HEAD:refs/tags/{BRANCH}")
+    meta = pull_state(repos.work, BRANCH, repos.db)
+    assert repos.db.read_bytes() == b"V1"
+    assert meta.remote_sha == branch_sha
+    assert [c for c in git_calls if c[0] == "fetch"] == [["fetch", "origin", "refs/heads/bot-data"]]
+
+
+def test_pull_when_the_database_entry_is_a_directory_raises_and_keeps_the_old_file(
+    repos: Repos,
+) -> None:
+    other = repos.work.parent / "treemaker"
+    subprocess.run(["git", "init", "-q", "-b", "x", str(other)], check=True)
+    (other / "nba_bot.sqlite3").mkdir()
+    (other / "nba_bot.sqlite3" / "inner").write_bytes(b"inner")
+    git(other, "add", "-A")
+    git(other, "commit", "-q", "-m", "tree")
+    git(other, "push", "-q", str(repos.origin), f"HEAD:refs/heads/{BRANCH}")
+    repos.db.parent.mkdir()
+    repos.db.write_bytes(b"known")
+    with pytest.raises(
+        StatePullError, match=r"^git cat-file blob FETCH_HEAD:nba_bot.sqlite3 failed"
+    ):
+        pull_state(repos.work, BRANCH, repos.db)
+    assert repos.db.read_bytes() == b"known"
+    assert not repos.meta.exists()
+    assert [p.name for p in repos.db.parent.iterdir()] == ["nba_bot.sqlite3"]
+
+
+def test_pull_reads_the_database_with_cat_file_blob_and_never_git_show(
+    repos: Repos, git_calls: list[list[str]]
+) -> None:
+    repos.publish(DB_BYTES)
+    pull_state(repos.work, BRANCH, repos.db)
+    assert ["cat-file", "blob", "FETCH_HEAD:nba_bot.sqlite3"] in git_calls
+    assert all(call[0] != "show" for call in git_calls)
+
+
+# Filesystem failures, one per call R33 names. Each installer makes that call raise
+# PermissionError("denied") and returns the error so the test can check the cause.
+
+
+def _fail_meta_unlink(monkeypatch: pytest.MonkeyPatch, error: OSError) -> None:
+    real = Path.unlink
+
+    def unlink(self: Path, missing_ok: bool = False) -> None:
+        if self.name == "meta.json":
+            raise error
+        real(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", unlink)
+
+
+def _fail_call(target: object, name: str) -> Callable[[pytest.MonkeyPatch, OSError], None]:
+    def install(monkeypatch: pytest.MonkeyPatch, error: OSError) -> None:
+        def boom(*a: object, **k: object) -> None:
+            raise error
+
+        monkeypatch.setattr(target, name, boom)
+
+    return install
+
+
+FS_FAILURES: dict[str, Callable[[pytest.MonkeyPatch, OSError], None]] = {
+    "meta-unlink": _fail_meta_unlink,
+    "mkdir": _fail_call(Path, "mkdir"),
+    "mkstemp": _fail_call(tempfile, "mkstemp"),
+    "fdopen": _fail_call(os, "fdopen"),
+    "replace": _fail_call(os, "replace"),
+    "hash-read": _fail_call(Path, "read_bytes"),
+}
+
+
+@pytest.mark.parametrize("name", list(FS_FAILURES))
+def test_pull_turns_each_filesystem_failure_into_a_chained_pull_error_with_no_meta(
+    repos: Repos,
+    git_calls: list[list[str]],
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+) -> None:
+    repos.publish(DB_BYTES)
+    repos.db.parent.mkdir()
+    repos.db.write_bytes(b"known")
+    repos.meta.write_text("old")
+    error = PermissionError("denied")
+    FS_FAILURES[name](monkeypatch, error)
+    with pytest.raises(StatePullError) as raised:
+        pull_state(repos.work, BRANCH, repos.db)
+    assert raised.value.__cause__ is error
+    assert not repos.meta.exists() or name == "meta-unlink"
+    if name == "meta-unlink":
+        assert git_calls == []
+
+
+def test_pull_turns_a_failed_meta_write_into_a_chained_pull_error_and_leaves_no_meta(
+    repos: Repos, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    error = PermissionError("denied")
+    _fail_call(os, "replace")(monkeypatch, error)
+    with pytest.raises(StatePullError) as raised:
+        pull_state(repos.work, BRANCH, repos.db)
+    assert raised.value.__cause__ is error
+    assert not repos.meta.exists()
+
+
+@pytest.mark.parametrize("failing", ["fdopen", "replace"])
+def test_pull_closes_the_descriptor_and_removes_the_temp_file_when_writing_fails(
+    repos: Repos, monkeypatch: pytest.MonkeyPatch, failing: str
+) -> None:
+    repos.publish(DB_BYTES)
+    repos.db.parent.mkdir()
+    repos.db.write_bytes(b"known")
+    seen: list[tuple[int, str]] = []
+    real_mkstemp = tempfile.mkstemp
+
+    def recording(*a: object, **k: object) -> tuple[int, str]:
+        fd, name = real_mkstemp(*a, **k)  # type: ignore[call-overload]
+        seen.append((fd, name))
+        return fd, name
+
+    monkeypatch.setattr(tempfile, "mkstemp", recording)
+    _fail_call(os, failing)(monkeypatch, PermissionError("denied"))
+    with pytest.raises(StatePullError):
+        pull_state(repos.work, BRANCH, repos.db)
+    assert len(seen) == 1
+    fd, name = seen[0]
+    with pytest.raises(OSError):
+        os.fstat(fd)
+    assert not Path(name).exists()
+    assert repos.db.read_bytes() == b"known"
+
+
+def test_push_turns_a_failed_database_read_into_a_chained_push_error_with_no_git_call(
+    repos: Repos, git_calls: list[list[str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pulled_with_db(repos)
+    error = PermissionError("denied")
+    _fail_call(Path, "read_bytes")(monkeypatch, error)
+    with pytest.raises(StatePushError) as raised:
+        push_state(repos.work, BRANCH, repos.db, "m")
+    assert raised.value.__cause__ is error
+    assert [c for c in git_calls if c[0] == "push"] == []
+
+
+def test_push_whose_meta_rewrite_fails_reports_the_pushed_sha_and_keeps_the_old_meta(
+    repos: Repos, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real_sha_state(repos)
+    meta_before = repos.meta.read_bytes()
+    error = PermissionError("denied")
+    with monkeypatch.context() as patch:
+        _fail_call(os, "replace")(patch, error)
+        with pytest.raises(StatePushError, match=r"pushed but not recorded") as raised:
+            push_state(repos.work, BRANCH, repos.db, "m")
+    first = repos.remote_sha()
+    assert first is not None and first in str(raised.value)
+    assert raised.value.__cause__ is error
+    assert repos.meta.read_bytes() == meta_before
+    repos.db.write_bytes(b"changed again")
+    with pytest.raises(StatePushError):
+        push_state(repos.work, BRANCH, repos.db, "m")
+    assert repos.remote_sha() == first
+
+
+class _HalfWriter:
+    """Wrap a binary file so a write stores half the bytes, then raises."""
+
+    def __init__(self, inner: BinaryIO, error: OSError) -> None:
+        self.inner = inner
+        self.error = error
+
+    def __enter__(self) -> "_HalfWriter":
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.inner.close()
+
+    def write(self, data: bytes) -> int:
+        self.inner.write(data[: len(data) // 2])
+        self.inner.flush()
+        raise self.error
+
+
+def _break_meta_write_midway(
+    monkeypatch: pytest.MonkeyPatch, error: OSError, seen: list[tuple[int, str]]
+) -> None:
+    real_fdopen = os.fdopen
+    real_mkstemp = tempfile.mkstemp
+
+    def recording(*a: object, **k: object) -> tuple[int, str]:
+        fd, name = real_mkstemp(*a, **k)  # type: ignore[call-overload]
+        if ".meta.json." in name:
+            seen.append((fd, name))
+        return fd, name
+
+    def fdopen(fd: int, mode: str = "r") -> BinaryIO | _HalfWriter:
+        handle = real_fdopen(fd, mode)
+        if seen and seen[-1][0] == fd:
+            return _HalfWriter(handle, error)  # type: ignore[arg-type]
+        return handle  # type: ignore[return-value]
+
+    monkeypatch.setattr(tempfile, "mkstemp", recording)
+    monkeypatch.setattr(os, "fdopen", fdopen)
+
+
+def test_push_meta_rewrite_failing_mid_write_keeps_old_meta_bytes_and_cleans_up(
+    repos: Repos, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real_sha_state(repos)
+    meta_before = repos.meta.read_bytes()
+    error = PermissionError("denied")
+    seen: list[tuple[int, str]] = []
+    _break_meta_write_midway(monkeypatch, error, seen)
+    with pytest.raises(StatePushError, match=r"pushed but not recorded") as raised:
+        push_state(repos.work, BRANCH, repos.db, "m")
+    sha = repos.remote_sha()
+    assert sha is not None and sha in str(raised.value)
+    assert raised.value.__cause__ is error
+    assert repos.meta.read_bytes() == meta_before
+    assert len(seen) == 1
+    fd, name = seen[0]
+    with pytest.raises(OSError):
+        os.fstat(fd)
+    assert not Path(name).exists()
+    assert sorted(p.name for p in repos.meta.parent.iterdir()) == ["meta.json", "nba_bot.sqlite3"]
+
+
+def test_pull_meta_write_failing_mid_write_leaves_no_meta_and_no_temp_file(
+    repos: Repos, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    error = PermissionError("denied")
+    seen: list[tuple[int, str]] = []
+    _break_meta_write_midway(monkeypatch, error, seen)
+    with pytest.raises(StatePullError) as raised:
+        pull_state(repos.work, BRANCH, repos.db)
+    assert raised.value.__cause__ is error
+    assert len(seen) == 1
+    with pytest.raises(OSError):
+        os.fstat(seen[0][0])
+    assert not repos.meta.exists()
+    assert list(repos.meta.parent.iterdir()) == []
