@@ -4,6 +4,7 @@ import copy
 import json
 import logging
 import tomllib
+import types
 import unicodedata
 from datetime import timedelta
 from pathlib import Path
@@ -404,3 +405,135 @@ def test_fetch_schedule_returns_raw_dict(
 ) -> None:
     provider, _ = provider_with(monkeypatch, schedule=FakeEndpoint(schedule_raw))
     assert provider.fetch_schedule(SEASON) == schedule_raw
+
+
+class FakeClock:
+    """A monotonic clock that only moves when a fake sleep or a fake endpoint moves it."""
+
+    def __init__(self) -> None:
+        self.now = 1000.0
+        self.events: list[tuple[str, float]] = []
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.events.append(("sleep", seconds))
+        self.now += seconds
+
+
+class TimedEndpoint(FakeEndpoint):
+    """A FakeEndpoint whose every attempt takes ``duration`` fake seconds."""
+
+    def __init__(
+        self,
+        clock: FakeClock,
+        name: str,
+        duration: float,
+        body: Raw | None = None,
+        errors: list[Exception] | None = None,
+    ) -> None:
+        super().__init__(body, errors)
+        self.clock = clock
+        self.name = name
+        self.duration = duration
+
+    def __call__(self, **kwargs: object) -> "TimedEndpoint":
+        self.clock.events.append((self.name, 0.0))
+        self.clock.now += self.duration
+        super().__call__(**kwargs)
+        return self
+
+
+def timed_provider(monkeypatch: pytest.MonkeyPatch, clock: FakeClock) -> NbaApiStatsProvider:
+    monkeypatch.setattr(mod, "time", types.SimpleNamespace(monotonic=clock.monotonic))
+    return NbaApiStatsProvider(min_interval_s=0.7, sleep=clock.sleep)
+
+
+# Spacing criterion 1
+def test_spacing_after_a_failed_call_runs_from_its_last_attempt(
+    monkeypatch: pytest.MonkeyPatch, schedule_raw: Raw
+) -> None:
+    clock = FakeClock()
+    errors: list[Exception] = [requests.exceptions.ConnectionError() for _ in range(4)]
+    players = TimedEndpoint(clock, "players", 1.0, errors=errors)
+    schedule = TimedEndpoint(clock, "schedule", 0.0, body=schedule_raw)
+    monkeypatch.setattr(mod, "CommonAllPlayers", players)
+    monkeypatch.setattr(mod, "ScheduleLeagueV2", schedule)
+    provider = timed_provider(monkeypatch, clock)
+    with pytest.raises(ProviderError):
+        provider.get_players(SEASON)
+    provider.get_season_schedule(SEASON)
+    names = [name for name, _ in clock.events]
+    sleeps = [seconds for name, seconds in clock.events if name == "sleep"]
+    assert len(sleeps) == 4
+    assert sleeps[:3] == [2.0, 4.0, 8.0]
+    assert sleeps[3] == pytest.approx(0.7, abs=1e-9)
+    assert names[-2:] == ["sleep", "schedule"]
+
+
+# Spacing criterion 2
+def test_spacing_is_measured_from_the_end_of_the_previous_call(
+    monkeypatch: pytest.MonkeyPatch, schedule_raw: Raw, players_raw: Raw
+) -> None:
+    clock = FakeClock()
+    monkeypatch.setattr(
+        mod, "ScheduleLeagueV2", TimedEndpoint(clock, "schedule", 0.2, schedule_raw)
+    )
+    monkeypatch.setattr(mod, "CommonAllPlayers", TimedEndpoint(clock, "players", 0.2, players_raw))
+    provider = timed_provider(monkeypatch, clock)
+    provider.get_season_schedule(SEASON)
+    provider.get_players(SEASON)
+    sleeps = [seconds for name, seconds in clock.events if name == "sleep"]
+    assert len(sleeps) == 1
+    assert sleeps[0] == pytest.approx(0.7, abs=1e-9)
+
+
+# Spacing criterion 3
+def test_no_spacing_sleep_for_the_first_call_or_after_a_long_gap(
+    monkeypatch: pytest.MonkeyPatch, schedule_raw: Raw, players_raw: Raw
+) -> None:
+    clock = FakeClock()
+    monkeypatch.setattr(
+        mod, "ScheduleLeagueV2", TimedEndpoint(clock, "schedule", 0.2, schedule_raw)
+    )
+    monkeypatch.setattr(mod, "CommonAllPlayers", TimedEndpoint(clock, "players", 0.2, players_raw))
+    provider = timed_provider(monkeypatch, clock)
+    provider.get_season_schedule(SEASON)
+    assert [n for n, _ in clock.events] == ["schedule"]
+    clock.now += 0.9
+    provider.get_players(SEASON)
+    assert [n for n, _ in clock.events] == ["schedule", "players"]
+
+
+# parse_teams criterion 4
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [("abbreviation", None), ("full_name", None), ("abbreviation", 7)],
+)
+def test_parse_teams_rejects_a_non_string_name_or_abbreviation(field: str, value: object) -> None:
+    raw = NbaApiStatsProvider().fetch_teams()
+    raw[3] = {**raw[3], field: value}
+    with pytest.raises(TypeError, match=field):
+        parse_teams(raw)
+
+
+# parse_teams criterion 5
+def test_get_teams_null_full_name_is_malformed(monkeypatch: pytest.MonkeyPatch) -> None:
+    provider = NbaApiStatsProvider(sleep=Sleeps())
+    raw = provider.fetch_teams()
+    raw[0] = {**raw[0], "full_name": None}
+    monkeypatch.setattr(provider, "fetch_teams", lambda: raw)
+    with pytest.raises(ProviderError, match="^get_teams: malformed response: ") as info:
+        provider.get_teams()
+    assert type(info.value.__cause__) is TypeError
+
+
+# parse_teams criterion 6
+def test_parse_teams_values_and_order_match_the_static_list() -> None:
+    raw = NbaApiStatsProvider().fetch_teams()
+    teams = parse_teams(raw)
+    assert teams == [
+        Team(team_id=t["id"], abbr=t["abbreviation"], name=t["full_name"]) for t in raw
+    ]
+    assert len(teams) == 30

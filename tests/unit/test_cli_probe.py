@@ -292,3 +292,68 @@ def test_readme_and_imports() -> None:
     assert "workflow_dispatch" in readme
     source = (ROOT / "nba_bot" / "cli.py").read_text(encoding="utf-8")
     assert not re.search(r"^\s*(import|from)\s+(nba_api|requests)\b", source, re.M)
+
+
+def probe_err(capsys: pytest.CaptureFixture[str]) -> tuple[int, list[str], str]:
+    code = main(["probe"])
+    err = capsys.readouterr().err
+    return code, err.splitlines(), err
+
+
+# Probe criterion 7
+def test_probe_names_the_type_of_a_non_provider_error(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    calls: list[tuple[str, tuple[object, ...]]],
+) -> None:
+    def boom(raw: object) -> object:
+        raise KeyError("TEAM_ID")
+
+    monkeypatch.setattr("nba_bot.cli.parse_players", boom)
+    code, lines, _ = probe_err(capsys)
+    assert code == 1
+    assert lines == ["probe failed: get_players: KeyError: 'TEAM_ID'"]
+
+
+# Probe criterion 8
+def test_probe_provider_error_line_has_no_type_name(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    calls: list[tuple[str, tuple[object, ...]]],
+) -> None:
+    def boom(self: object, *args: object) -> object:
+        raise ProviderError("down")
+
+    monkeypatch.setattr(NbaApiStatsProvider, "fetch_player_game_logs", boom)
+    _, lines, _ = probe_err(capsys)
+    assert lines == ["probe failed: get_player_game_logs: down"]
+
+
+# Probe criterion 9, ProviderError half
+def test_probe_provider_error_newlines_become_single_spaces(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    calls: list[tuple[str, tuple[object, ...]]],
+) -> None:
+    def boom(self: object) -> object:
+        raise ProviderError("espn\ndown\r\nagain\rnow")
+
+    monkeypatch.setattr(EspnStatusProvider, "fetch_injuries", boom)
+    _, lines, err = probe_err(capsys)
+    assert lines == ["probe failed: get_statuses: espn down again now"]
+    assert err.count("\n") == 1
+
+
+# Probe criterion 9, other-exception half
+def test_probe_other_error_newlines_become_single_spaces(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    calls: list[tuple[str, tuple[object, ...]]],
+) -> None:
+    def boom(raw: object, season: str) -> object:
+        raise ValueError("bad\ndate")
+
+    monkeypatch.setattr("nba_bot.cli.parse_schedule", boom)
+    _, lines, err = probe_err(capsys)
+    assert lines == ["probe failed: get_season_schedule: ValueError: bad date"]
+    assert err.count("\n") == 1
