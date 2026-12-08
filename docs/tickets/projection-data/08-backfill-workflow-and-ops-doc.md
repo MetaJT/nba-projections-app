@@ -24,7 +24,10 @@ Ownership:
   existing validator test needs a change: docs/ops/github-settings.md is not touched (its six
   `##` sections are pinned by tests/functional/test_ship_workflow_criteria.py), and the one
   test that reads every workflow file (`test_c24_gates_are_run_by_ci`) only looks for the CI
-  commands, which `ci.yml` still holds.
+  commands, which `ci.yml` still holds. (Checked again after the pull request #43 gap in
+  ticket 05, on the branch at e33cf41: no other test reads every workflow file or pins the
+  set of workflow files, and no test reads docs/ops/ other than github-settings.md and
+  telemetry.md.)
 
 1. **`.github/workflows/backfill.yml`:** name `Backfill`; trigger `workflow_dispatch` only,
    with one input `force` of type `boolean`, `default: false`; top-level `permissions` exactly

@@ -26,7 +26,17 @@ Ownership:
   fixture-backed providers on a temp SQLite file, past-season logs and positions stored,
   skipped on a rerun) and `tests/functional/test_backfill_positions_criteria.py`. No existing
   validator test needs a change (`Deps` gains a field with a default, so existing
-  `Deps(...)` calls keep working).
+  `Deps(...)` calls keep working). (Checked after the pull request #43 gap in ticket 05, on
+  the branch at e33cf41: `Deps` is built positionally with exactly five arguments in
+  `tests/functional/test_ingest_criteria.py` and `tests/unit/test_cli_ingest.py`, which
+  holds only if `position_provider` is appended after `clock` with the default `None`;
+  `test_c20_build_deps_types_and_single_clock` and `tests/unit/test_cli_ingest.py`
+  `test_build_deps_single_clock` require exactly one `SystemClock` from `build_deps`, which
+  holds because `position_provider` reuses the `stats_provider` instance; no test pins the
+  set of subcommands or `Deps` fields; no test runs `backfill` or `positions`. The new
+  `nba_bot/jobs/` modules fall under the existing module-scan tests: no `sqlite3`,
+  `nba_api` or `yaml` import, no `datetime.now(`, `date.today(` or `time.time(`. If any
+  existing test still turns red, the validator stops and the ticket comes back to the TPM.)
 
 1. **`nba_bot/jobs/backfill.py`:** frozen `BackfillSummary(seasons: tuple[str, ...],
    skipped: tuple[str, ...], logs: int, positions: int, players_without_position: int)` and

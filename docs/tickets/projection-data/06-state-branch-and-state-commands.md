@@ -25,7 +25,14 @@ Ownership:
 - **Validator-owned:** new `tests/integration/test_state_branch_integration.py` (a bare
   repository on a file path as `origin`, as design 6.1 says) and
   `tests/functional/test_state_commands_criteria.py`. No existing validator test needs a
-  change.
+  change. (Checked after the pull request #43 gap in ticket 05, on the branch at e33cf41: no
+  test pins the set of subcommands; the usage-error tests use only `["bogus"]` and
+  `["probe", "--bogus"]`; and the module-scan tests that also cover `nba_bot/ops/` hold
+  if the module follows this ticket: no `sqlite3` import outside `nba_bot/storage/`
+  (`test_criterion_13_no_sqlite3_outside_storage`), no `datetime.now(`, `date.today(` or
+  `time.time(` outside `SystemClock` (`test_criterion_9_only_system_clock_reads_system_time`),
+  no `nba_api` or `yaml` import. If any existing test still turns red, the validator stops
+  and the ticket comes back to the TPM.)
 
 Tests run `git` as a subprocess against file-path remotes only; the conftest socket block
 does not affect them. Every test repository lives under `tmp_path`, and tests set the git

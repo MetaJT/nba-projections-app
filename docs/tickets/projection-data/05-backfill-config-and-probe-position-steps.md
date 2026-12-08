@@ -34,13 +34,43 @@ Ownership:
   plus these edits to existing validator tests, which the builder's change turns red:
   - `tests/functional/test_cleanup_config_and_transactions_criteria.py`: `OLD_PARSED` (the
     parsed committed `config/bot.toml`) gains `"backfill": {"past_seasons": 3}`.
-  - `tests/functional/test_cli_probe_criteria.py`: the fetch fakes include
-    `fetch_player_positions`; criteria c7 (steps in order, each fetch once), c9 (exactly the
-    saved files) and c10 (failure continues) are updated to the eight steps and eight files.
+  - `tests/functional/test_cli_probe_criteria.py`: the shared `calls` fixture also fakes
+    `fetch_player_positions` (criterion 16). With only that fixture change, these tests
+    pass with their bodies unchanged: `test_c6_unset_empty_whitespace_use_default_config`
+    (3 cases), `test_c6_padded_path_is_stripped_and_copy_loaded`,
+    `test_c8_season_season_type_and_players_come_from_clock_and_config`,
+    `test_c8_espn_provider_built_with_the_clock`, `test_c9_no_save_dir_writes_no_files`,
+    `test_c11_espn_outage_is_reported_not_unknown`, `test_c12_probe_never_opens_store`,
+    `test_c13_webhook_and_env_values_never_printed_or_saved`,
+    `test_logging_is_configured_at_info_to_stdout`. These four also get new exact
+    expectations (criterion 17): `test_c7_probe_prints_one_line_per_step_in_order`,
+    `test_c7_each_networked_fetch_called_exactly_once`,
+    `test_c9_save_dir_writes_exactly_the_six_raw_files` (renamed to `..._eight_raw_files`),
+    `test_c10_game_log_failure_reports_continues_and_exits_1`.
+  - `tests/functional/test_cleanup_spacing_probe_errors_criteria.py`: the `probe` fixture
+    also fakes `fetch_player_positions`; `test_c7_probe_names_type_of_non_provider_error`,
+    `test_c8_probe_provider_error_line_has_no_type_name`,
+    `test_c9a_probe_provider_error_newlines_become_single_spaces`,
+    `test_c9b_probe_other_error_newlines_become_single_spaces` and
+    `test_c9c_probe_lone_carriage_return_becomes_one_space` pass with their bodies unchanged
+    (criterion 18).
+  - `tests/functional/test_ingest_criteria.py`: `test_probe_unchanged_and_never_opens_store`
+    fakes `fetch_player_positions` and is renamed (criterion 19).
   - `tests/e2e/test_data_providers_feature.py`: the `fetches` fixture fakes
-    `fetch_player_positions`, and
-    `test_probe_save_dir_writes_six_files_and_never_creates_db` expects eight files (rename
-    the test to match).
+    `fetch_player_positions`, and `test_probe_save_dir_writes_six_files_and_never_creates_db`
+    becomes `test_probe_save_dir_writes_eight_files_and_never_creates_db` (criterion 20);
+    the `RUNNER` script used by `test_ingest_in_a_subprocess_with_env_config_and_db` fakes
+    `fetch_player_positions` and blocks sockets (criterion 21).
+  - **The same fake everywhere** (criteria 16 to 21): `fetch_player_positions(self,
+    season)` returns the parsed JSON of `tests/fixtures/nba_api/player_index_2023-24.json`
+    when `season == "2023-24"` and of `tests/fixtures/nba_api/player_index.json` for any
+    other season. Every test above that fixes the clock fixes it in November 2026, so the
+    probe asks for `"2026-27"` and `"2023-24"`.
+  - **Do not loosen.** For every test listed above, the only edits are the fake, the renames
+    and the exact new expectations of criteria 17, 19, 20 and 21; no existing assertion is
+    removed or weakened (no exact equality turned into a subset or `in` check).
+  (Amended after pull request #43: the builder's change turned 24 validator test cases red,
+  of which this list first named only six.)
   The builder does not edit these files; `ci` is judged after the validator's push.
 
 1. **`config/bot.toml`:** add, between `[model]` and `[baseline]`, exactly the design's block:
@@ -146,7 +176,68 @@ Probe (`main(["probe", ...])` with every fetch faked, a `FixedClock` at
     store).
 15. Given `README.md`, when its `## Probe` section is read, then it mentions
     `position` texts and the oldest backfill season.
-16. Given the full test suite, when `ruff check .`, `ruff format --check .`, `mypy` and
+Existing validator tests that run the probe (added after pull request #43):
+
+16. Given `tests/functional/test_cli_probe_criteria.py`, when its `calls` fixture is read,
+    then it also sets `NbaApiStatsProvider.fetch_player_positions` to a fake that records
+    `("fetch_player_positions", (season,))` in the same `seen` list and returns the fixture
+    named in the ownership note above; and when the nine test functions (eleven cases) named
+    there as "bodies unchanged" run, then each passes and `git diff` of the ticket's pull request shows no
+    change inside those test functions.
+17. Given `tests/functional/test_cli_probe_criteria.py`, when the four probe tests with new
+    expectations run, then:
+    `METHODS` lists `get_player_positions(2026-27)` and `get_player_positions(2023-24)`
+    between `get_team_stats` and `get_statuses`, and
+    `test_c7_probe_prints_one_line_per_step_in_order` asserts the eight stdout step lines
+    equal, in order, the six existing expected lines with the two position lines inserted
+    there, each built in `_expected_lines` from the fixtures in the form of Scope item 3;
+    `test_c7_each_networked_fetch_called_exactly_once` still asserts each of the five
+    existing fetches exactly once and `1 <= fetch_teams <= 2`, and also asserts the
+    `fetch_player_positions` calls are exactly `[("2026-27",), ("2023-24",)]`;
+    `test_c9_save_dir_writes_exactly_the_eight_raw_files` asserts the saved set equals the
+    six existing files plus `nba_api/player_index.json` and
+    `nba_api/player_index_2023-24.json`, each equal to its fixture;
+    `test_c10_game_log_failure_reports_continues_and_exits_1` still asserts exit 1 and
+    stderr exactly `["probe failed: get_player_game_logs: down"]`, asserts the stdout step
+    labels are the eight labels without `get_player_game_logs` (seven, in order), and the
+    saved files are the eight minus `nba_api/league_game_log_players.json` (seven).
+18. Given `tests/functional/test_cleanup_spacing_probe_errors_criteria.py`, when its `probe`
+    fixture is read, then it also fakes `fetch_player_positions` as above; and when its five
+    probe tests run, then each passes with its body unchanged, so stderr is still exactly
+    the one expected line (the two position steps add no `probe failed:` line) and the exit
+    code is still 1.
+19. Given `tests/functional/test_ingest_criteria.py`, when the probe test is read, then it is
+    named `test_probe_never_opens_store_or_builds_deps` (the old name said "unchanged", and
+    the probe has changed: a test's name must say what it checks); it fakes
+    `fetch_player_positions` as above (it runs on the real clock, so the fake answers any
+    season); and it still asserts, unchanged, that `main(["probe"])` returns 0, that
+    `build_deps` and `SqliteStore` are never called, that no database file exists, and that
+    stderr contains no `probe failed: `.
+20. Given `tests/e2e/test_data_providers_feature.py`, when the `fetches` fixture is read, then
+    it also fakes `fetch_player_positions` (recorded as `"positions"`); and when
+    `test_probe_save_dir_writes_eight_files_and_never_creates_db` runs, then it asserts the
+    sorted written files equal exactly the six existing ones plus
+    `nba_api/player_index.json` and `nba_api/player_index_2023-24.json`, that stdout has
+    exactly 8 lines, and, unchanged, the two existing content checks and that no database
+    file was created.
+21. Given the `RUNNER` script in `tests/e2e/test_data_providers_feature.py`, when it is read,
+    then it sets `NbaApiStatsProvider.fetch_player_positions` to the fake above (its
+    `FixedClock` is 2026-11-28, so the seasons are `"2026-27"` and `"2023-24"`), and it
+    replaces `socket.socket.connect` with a function that raises before `cli.main` runs,
+    as `tests/conftest.py` does in-process (the subprocess does not load conftest, so
+    without this a missing fake would reach the real stats.nba.com from CI); and when
+    `test_ingest_in_a_subprocess_with_env_config_and_db` runs, then the probe subprocess
+    returns 0, writes exactly 8 `*.json` files (was 6), and creates no database file, and
+    the two ingest runs' assertions are unchanged. Fail check the validator reports: with
+    the `fetch_player_positions` line removed from `RUNNER`, the probe subprocess exits 1
+    with `probe failed: get_player_positions(2026-27):` on stderr (blocked by the socket
+    guard, not by the network).
+22. Given the validator's push on this ticket's branch, when every test under `tests/` that
+    runs the probe (calls `main` or `cli.main` with `"probe"`, or runs it in a subprocess)
+    is listed, then each one fakes `fetch_player_positions`; the validator lists them in
+    its report (on the branch at e33cf41 they are the tests named in the ownership note,
+    plus the builder's `tests/unit/test_cli_probe.py`, which already does).
+23. Given the full test suite, when `ruff check .`, `ruff format --check .`, `mypy` and
     `pytest` run, then all pass and coverage stays at or above 80%.
 
 ## Dependencies
@@ -160,7 +251,9 @@ Probe (`main(["probe", ...])` with every fetch faked, a `FixedClock` at
 - Builder: `tests/unit/test_config.py`, `tests/unit/test_cli_probe.py`
 - Validator: `tests/functional/test_backfill_config_probe_positions_criteria.py` (new),
   `tests/functional/test_cleanup_config_and_transactions_criteria.py`,
-  `tests/functional/test_cli_probe_criteria.py`, `tests/e2e/test_data_providers_feature.py`
+  `tests/functional/test_cli_probe_criteria.py`,
+  `tests/functional/test_cleanup_spacing_probe_errors_criteria.py`,
+  `tests/functional/test_ingest_criteria.py`, `tests/e2e/test_data_providers_feature.py`
 
 ## Blast radius
 
@@ -172,4 +265,5 @@ not work.
 
 ## Effort
 
-Medium (about 90 changed lines of code).
+Medium (about 90 changed lines of code; unchanged by the pull request #43 amendment, which adds
+validator test edits only).
