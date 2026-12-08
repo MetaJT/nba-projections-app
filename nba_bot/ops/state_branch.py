@@ -5,9 +5,11 @@ and ``push_state`` refuses without a matching one, so an empty or stale database
 never published over the real one.
 """
 
+import contextlib
 import hashlib
 import json
 import os
+import re
 import subprocess
 import tempfile
 from dataclasses import dataclass
@@ -17,6 +19,8 @@ META_NAME = "meta.json"
 _AUTHOR_NAME = "nba-bot"
 _AUTHOR_EMAIL = "nba-bot@users.noreply.github.com"
 _NO_MATCHING_REF = 2
+_COMMIT_SHA = re.compile(r"[0-9a-f]{40}")
+_DIGEST = re.compile(r"[0-9a-f]{64}")
 
 
 @dataclass(frozen=True)
@@ -80,6 +84,13 @@ def _write_meta(path: Path, branch: str, remote_sha: str | None, db_sha256: str 
 
 def pull_state(repo_dir: Path, branch: str, db_path: Path) -> StateMeta:
     """Restore the database from ``branch`` and write ``meta.json``; raise on any failure."""
+    try:
+        return _pull(repo_dir, branch, db_path)
+    except OSError as exc:
+        raise StatePullError(f"cannot pull {branch} into {db_path}: {exc}") from exc
+
+
+def _pull(repo_dir: Path, branch: str, db_path: Path) -> StateMeta:
     meta_path = db_path.parent / META_NAME
     meta_path.unlink(missing_ok=True)
     db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -103,25 +114,42 @@ def pull_state(repo_dir: Path, branch: str, db_path: Path) -> StateMeta:
 
 
 def _fetch_database(repo_dir: Path, branch: str, db_path: Path) -> str:
-    fetched = _git(repo_dir, ["fetch", "origin", branch])
+    fetched = _git(repo_dir, ["fetch", "origin", f"refs/heads/{branch}"])
     if fetched.returncode != 0:
         raise StatePullError(fetched.describe())
-    shown = _git(repo_dir, ["show", f"FETCH_HEAD:{db_path.name}"])
+    shown = _git(repo_dir, ["cat-file", "blob", f"FETCH_HEAD:{db_path.name}"])
     if shown.returncode != 0:
         raise StatePullError(shown.describe())
     parsed = _git(repo_dir, ["rev-parse", "FETCH_HEAD"])
     if parsed.returncode != 0:
         raise StatePullError(parsed.describe())
-    fd, tmp_name = tempfile.mkstemp(dir=db_path.parent, prefix=f".{db_path.name}.")
-    tmp = Path(tmp_name)
+    sha = parsed.stdout.decode(errors="replace").strip()
+    if not _COMMIT_SHA.fullmatch(sha):
+        raise StatePullError(f"git rev-parse FETCH_HEAD returned {sha!r}, not a full commit sha")
+    _replace_file(db_path, shown.stdout)
+    return sha
+
+
+def _replace_file(db_path: Path, content: bytes) -> None:
+    """Write ``content`` to a temporary file beside ``db_path``, then rename it over."""
+    fd: int | None = None
+    tmp: Path | None = None
     try:
-        with os.fdopen(fd, "wb") as handle:
-            handle.write(shown.stdout)
+        fd, tmp_name = tempfile.mkstemp(dir=db_path.parent, prefix=f".{db_path.name}.")
+        tmp = Path(tmp_name)
+        handle = os.fdopen(fd, "wb")
+        fd = None  # the file object owns the descriptor now
+        with handle:
+            handle.write(content)
         os.replace(tmp, db_path)
     except OSError as exc:
-        tmp.unlink(missing_ok=True)
+        if fd is not None:
+            with contextlib.suppress(OSError):
+                os.close(fd)
+        if tmp is not None:
+            with contextlib.suppress(OSError):
+                tmp.unlink(missing_ok=True)
         raise StatePullError(f"cannot write {db_path}: {exc}") from exc
-    return parsed.stdout.decode().strip()
 
 
 def _read_meta(meta_path: Path, branch: str) -> StateMeta:
@@ -134,7 +162,13 @@ def _read_meta(meta_path: Path, branch: str) -> StateMeta:
         raise refusal
     if "remote_sha" not in raw or "db_sha256" not in raw:
         raise refusal
+    if not _is_hex(raw["remote_sha"], _COMMIT_SHA) or not _is_hex(raw["db_sha256"], _DIGEST):
+        raise refusal
     return StateMeta(raw["remote_sha"], raw["db_sha256"])
+
+
+def _is_hex(value: object, pattern: re.Pattern[str]) -> bool:
+    return value is None or (isinstance(value, str) and pattern.fullmatch(value) is not None)
 
 
 def push_state(repo_dir: Path, branch: str, db_path: Path, message: str) -> bool:
@@ -143,7 +177,10 @@ def push_state(repo_dir: Path, branch: str, db_path: Path, message: str) -> bool
     meta = _read_meta(meta_path, branch)
     if not db_path.is_file():
         raise StatePushError("no database to push")
-    digest = _sha256_of(db_path)
+    try:
+        digest = _sha256_of(db_path)
+    except OSError as exc:
+        raise StatePushError(f"cannot read {db_path}: {exc}") from exc
     if digest == meta.db_sha256:
         return False
 
@@ -179,7 +216,13 @@ def push_state(repo_dir: Path, branch: str, db_path: Path, message: str) -> bool
             f"{commit}:refs/heads/{branch}",
         ],
     )
-    _write_meta(meta_path, branch, commit, digest)
+    try:
+        _write_meta(meta_path, branch, commit, digest)
+    except OSError as exc:
+        raise StatePushError(
+            f"pushed but not recorded: commit {commit} is on {branch}, "
+            f"but {meta_path} was not updated: {exc}"
+        ) from exc
     return True
 
 
