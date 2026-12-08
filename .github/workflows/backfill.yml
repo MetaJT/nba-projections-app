@@ -1,0 +1,53 @@
+name: Backfill
+
+# One-time backfill of three past seasons of game logs and positions into the bot-data
+# branch. Run by hand from the Actions tab (workflow_dispatch only works once this file is
+# on main). It shares the bot-state group with the scheduled runs, so they never overlap.
+# See docs/ops/backfill.md. No secret is used: state push uses the GITHUB_TOKEN that
+# actions/checkout stores (so persist-credentials is left at its default).
+on:
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Refetch every season, even seasons already stored
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: bot-state
+  cancel-in-progress: false
+
+jobs:
+  backfill:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v7
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install the bot
+        run: pip install -e .
+      - name: Pull the database
+        id: pull
+        run: python -m nba_bot state pull
+      - name: Ingest schedule and teams
+        run: python -m nba_bot ingest
+      # Two steps instead of one so the input never reaches the shell through ${{ }}:
+      # only the if: conditions look at it.
+      - name: Backfill
+        if: ${{ !inputs.force }}
+        run: python -m nba_bot backfill
+      - name: Backfill (force, refetch every season)
+        if: ${{ inputs.force }}
+        run: python -m nba_bot backfill --force
+      # Runs after a failed ingest or backfill (keeps the seasons that succeeded), never
+      # after a failed pull (R30).
+      - name: Push the database
+        if: ${{ !cancelled() && steps.pull.outcome == 'success' }}
+        run: python -m nba_bot state push --message "backfill"
