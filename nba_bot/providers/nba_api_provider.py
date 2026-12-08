@@ -17,6 +17,7 @@ from nba_api.stats.endpoints import (
     CommonAllPlayers,
     LeagueDashTeamStats,
     LeagueGameLog,
+    PlayerIndex,
     ScheduleLeagueV2,
 )
 from nba_api.stats.static import teams as static_teams
@@ -25,6 +26,8 @@ from nba_bot.domain import (
     GameStatus,
     PlayerGameLog,
     PlayerInfo,
+    PlayerPosition,
+    PositionGroup,
     ScheduledGame,
     Team,
     TeamSeasonStats,
@@ -293,6 +296,49 @@ def parse_schedule(raw: Mapping[str, Any], season: str) -> list[ScheduledGame]:
     return games
 
 
+_POSITION_GROUPS = {
+    "g": PositionGroup.GUARD,
+    "guard": PositionGroup.GUARD,
+    "f": PositionGroup.FORWARD,
+    "forward": PositionGroup.FORWARD,
+    "c": PositionGroup.CENTER,
+    "center": PositionGroup.CENTER,
+}
+
+
+def parse_position(text: str) -> tuple[PositionGroup, ...]:
+    """Read ``"F-C"`` or ``"Guard-Forward"`` into groups; ``()`` if any part is unreadable."""
+    groups: list[PositionGroup] = []
+    for part in text.split("-"):
+        group = _POSITION_GROUPS.get(part.strip().casefold())
+        if group is None:
+            return ()
+        if group not in groups:
+            groups.append(group)
+    return tuple(groups)
+
+
+def parse_player_positions(raw: Mapping[str, Any], season: str) -> list[PlayerPosition]:
+    positions: list[PlayerPosition] = []
+    seen: set[int] = set()
+    skipped = 0
+    for row in _result_set_rows(raw, "PlayerIndex"):
+        player_id = _as_int(row["PERSON_ID"], "PERSON_ID")
+        if player_id in seen:
+            continue  # a PERSON_ID listed twice: the first row wins
+        seen.add(player_id)
+        text = row["POSITION"]
+        position_raw = "" if text is None else _as_str(text, "POSITION")
+        groups = parse_position(position_raw)
+        if not groups:
+            skipped += 1
+            continue
+        positions.append(PlayerPosition(player_id, position_raw, groups, season))
+    if skipped:
+        logger.warning("skipped %d player index rows with no readable position", skipped)
+    return positions
+
+
 class NbaApiStatsProvider:
     def __init__(
         self,
@@ -381,6 +427,15 @@ class NbaApiStatsProvider:
 
         return self._fetch(advanced), self._fetch(opponent)
 
+    def fetch_player_positions(self, season: str) -> dict[str, Any]:
+        def call() -> dict[str, Any]:
+            result: dict[str, Any] = PlayerIndex(
+                season=season, league_id="00", timeout=self.timeout_s
+            ).get_dict()
+            return result
+
+        return self._fetch(call)
+
     @staticmethod
     def _parse(method: str, parse: Callable[[], T]) -> T:
         try:
@@ -412,3 +467,7 @@ class NbaApiStatsProvider:
     def get_team_stats(self, season: str, season_type: str) -> list[TeamSeasonStats]:
         advanced, opponent = self.fetch_team_stats(season, season_type)
         return self._parse("get_team_stats", lambda: parse_team_stats(advanced, opponent, season))
+
+    def get_player_positions(self, season: str) -> list[PlayerPosition]:
+        raw = self.fetch_player_positions(season)
+        return self._parse("get_player_positions", lambda: parse_player_positions(raw, season))

@@ -8,6 +8,7 @@ from nba_bot.config import TrackedPlayer
 from nba_bot.domain import (
     PlayerGameLog,
     PlayerInfo,
+    PlayerPosition,
     PlayerStatus,
     ScheduledGame,
     Team,
@@ -29,6 +30,13 @@ class StatsProvider(Protocol):
     def get_player_game_logs(self, season: str, season_type: str) -> list[PlayerGameLog]: ...
 
     def get_team_stats(self, season: str, season_type: str) -> list[TeamSeasonStats]: ...
+
+
+class PositionProvider(Protocol):
+    def get_player_positions(self, season: str) -> list[PlayerPosition]: ...
+
+    # Every player the source lists for that season whose position parses (D18).
+    # Raises only ProviderError, under the same R21 rules as StatsProvider methods.
 
 
 class StatusProvider(Protocol):
