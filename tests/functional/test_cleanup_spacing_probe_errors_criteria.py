@@ -245,6 +245,15 @@ def probe(monkeypatch: pytest.MonkeyPatch) -> None:
         EspnStatusProvider, "fetch_injuries", fake(load("espn/injuries_mixed.json"))
     )
     monkeypatch.setattr(
+        NbaApiStatsProvider,
+        "fetch_player_positions",
+        lambda self, season: load(
+            "nba_api/player_index_2023-24.json"
+            if season == "2023-24"
+            else "nba_api/player_index.json"
+        ),
+    )
+    monkeypatch.setattr(
         SystemClock, "now", lambda self: datetime.fromisoformat("2026-11-28T18:00:00+00:00")
     )
 

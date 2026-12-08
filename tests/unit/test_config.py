@@ -337,3 +337,76 @@ def test_bot_toml_decision_references() -> None:
         ("[posting]", "(decision D4)"),
     ]:
         assert any(ln.startswith(prefix) and ref in ln for ln in lines)
+
+
+# --- projection-data/05: [backfill] past_seasons ---
+
+
+def test_committed_config_backfill_past_seasons_is_the_int_3_with_its_comments() -> None:
+    cfg = load_config(BOT_TOML, {})
+    assert cfg.backfill_past_seasons == 3
+    assert type(cfg.backfill_past_seasons) is int
+    with BOT_TOML.open("rb") as f:
+        assert tomllib.load(f)["backfill"] == {"past_seasons": 3}
+    lines = BOT_TOML.read_text(encoding="utf-8").splitlines()
+    header = next(ln for ln in lines if ln.startswith("[backfill]"))
+    value = next(ln for ln in lines if ln.startswith("past_seasons = 3"))
+    assert header.split("#", 1)[1].strip() == "D26"
+    assert value.split("#", 1)[1].strip() == "seasons before the current one (Jordan, 2026-12-02)"
+
+
+def test_missing_backfill_table_is_config_error(tmp_path: Path) -> None:
+    text = BOT_TOML.read_text(encoding="utf-8")
+    start = text.index("[backfill]")
+    end = text.index("[baseline]")
+    path = _write(tmp_path, text[:start] + text[end:])
+    with pytest.raises(ConfigError) as ei:
+        load_config(path, {})
+    assert str(ei.value) == "missing config key: backfill"
+
+
+def test_missing_past_seasons_key_is_config_error(tmp_path: Path) -> None:
+    path = _write(tmp_path, _drop_line(BOT_TOML.read_text(encoding="utf-8"), "past_seasons"))
+    with pytest.raises(ConfigError) as ei:
+        load_config(path, {})
+    assert str(ei.value) == "missing config key: backfill.past_seasons"
+
+
+@pytest.mark.parametrize("value", [0, 1, 2, 3])
+def test_past_seasons_from_0_to_3_is_loaded_unchanged(tmp_path: Path, value: int) -> None:
+    path = _copy_with(tmp_path, "past_seasons = 3", f"past_seasons = {value}")
+    cfg = load_config(path, {})
+    assert cfg.backfill_past_seasons == value
+    assert type(cfg.backfill_past_seasons) is int
+
+
+@pytest.mark.parametrize("value", ["-1", "4", "true", "2.0", '"3"'])
+def test_bad_past_seasons_is_config_error_naming_the_key_without_env_values(
+    tmp_path: Path, value: str
+) -> None:
+    path = _copy_with(tmp_path, "past_seasons = 3", f"past_seasons = {value}")
+    env = {"DISCORD_WEBHOOK_URL": "SENT-hook", "BOT_DB_PATH": "SENT-db"}
+    with pytest.raises(ConfigError) as ei:
+        load_config(path, env)
+    assert "backfill.past_seasons" in str(ei.value)
+    assert "SENT-" not in str(ei.value)
+
+
+def test_bot_config_fields_keep_the_eleven_in_order_then_backfill_past_seasons() -> None:
+    fields = dataclasses.fields(BotConfig)
+    assert [f.name for f in fields] == [
+        "players",
+        "league_tz",
+        "display_tz",
+        "season_type",
+        "window_min",
+        "window_max",
+        "published_model",
+        "baseline",
+        "db_path",
+        "state_branch",
+        "discord_webhook_url",
+        "backfill_past_seasons",
+    ]
+    assert fields[-1].type is int
+    assert [f.name for f in fields if not f.repr] == ["discord_webhook_url"]

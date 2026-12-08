@@ -84,6 +84,16 @@ def fetches(monkeypatch: pytest.MonkeyPatch) -> list[str]:
             ),
         ),
     )
+
+    def fetch_player_positions(_self: object, season: str) -> object:
+        calls.append("positions")
+        return load(
+            "nba_api/player_index_2023-24.json"
+            if season == "2023-24"
+            else "nba_api/player_index.json"
+        )
+
+    monkeypatch.setattr(nba, "fetch_player_positions", fetch_player_positions)
     monkeypatch.setattr(
         EspnStatusProvider, "fetch_injuries", rec("espn", load("espn/injuries_mixed.json"))
     )
@@ -169,10 +179,10 @@ def test_second_ingest_within_24h_skips_and_forced_does_not(
     assert len(fetches) == 3 * first_calls
 
 
-def test_probe_save_dir_writes_six_files_and_never_creates_db(
+def test_probe_save_dir_writes_eight_files_and_never_creates_db(
     tmp_path: Path, clock: FixedClock, fetches: list[str], capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Probe criterion: six saved files, no store opened."""
+    """Probe criterion: eight saved files, no store opened."""
     out = tmp_path / "saved"
     assert cli.main(["probe", "--save-dir", str(out)]) == 0
     written = sorted(str(p.relative_to(out)) for p in out.rglob("*") if p.is_file())
@@ -182,13 +192,15 @@ def test_probe_save_dir_writes_six_files_and_never_creates_db(
         "nba_api/league_dash_team_stats_advanced.json",
         "nba_api/league_dash_team_stats_opponent_per100.json",
         "nba_api/league_game_log_players.json",
+        "nba_api/player_index.json",
+        "nba_api/player_index_2023-24.json",
         "nba_api/schedule_league_v2.json",
     ]
     assert json.loads((out / "espn/injuries.json").read_text()) == load("espn/injuries_mixed.json")
     assert json.loads((out / "nba_api/league_game_log_players.json").read_text()) == load(
         "nba_api/league_game_log_players.json"
     )
-    assert len(capsys.readouterr().out.splitlines()) == 6
+    assert len(capsys.readouterr().out.splitlines()) == 8
     assert list(db_file(tmp_path).parent.iterdir()) == []
 
 
@@ -227,7 +239,7 @@ def test_provider_failure_mid_ingest_exit_1_and_keeps_earlier_resources(
 
 RUNNER = textwrap.dedent(
     """
-    import json, sys
+    import json, socket, sys
     from datetime import UTC, datetime
     from pathlib import Path
     from nba_bot import cli
@@ -246,6 +258,12 @@ RUNNER = textwrap.dedent(
         load("nba_api/league_dash_team_stats_advanced.json"),
         load("nba_api/league_dash_team_stats_opponent_per100.json"))
     EspnStatusProvider.fetch_injuries = lambda self: load("espn/injuries_mixed.json")
+    NbaApiStatsProvider.fetch_player_positions = lambda self, s: load(
+        "nba_api/player_index_2023-24.json" if s == "2023-24" else "nba_api/player_index.json")
+
+    def blocked(*a, **k):
+        raise RuntimeError("network access is blocked in tests")
+    socket.socket.connect = blocked
     clock = FixedClock(datetime(2026, 11, 28, 15, 0, tzinfo=UTC))
     cli.SystemClock = lambda: clock
     sys.exit(cli.main(sys.argv[2:]))
@@ -294,7 +312,7 @@ def test_ingest_in_a_subprocess_with_env_config_and_db(tmp_path: Path) -> None:
         timeout=120,
     )
     assert probed.returncode == 0, probed.stderr
-    assert len(list((tmp_path / "p").rglob("*.json"))) == 6
+    assert len(list((tmp_path / "p").rglob("*.json"))) == 8
     assert not probe_db.exists()
 
 

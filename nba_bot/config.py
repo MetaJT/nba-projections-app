@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 DEFAULT_DB_PATH = "state/nba_bot.sqlite3"
 DEFAULT_STATE_BRANCH = "bot-data"
 _WEIGHT_TOLERANCE = 1e-9
+_MAX_PAST_SEASONS = 3
 
 
 class ConfigError(Exception):
@@ -48,6 +49,7 @@ class BotConfig:
     db_path: Path
     state_branch: str
     discord_webhook_url: str | None = field(repr=False)
+    backfill_past_seasons: int = 3
 
 
 def _env_value(env: Mapping[str, str], key: str) -> str | None:
@@ -101,6 +103,18 @@ def load_config(path: Path, env: Mapping[str, str]) -> BotConfig:
     model = _get(raw, "model", "")
     published_model = _get(model, "published", "model.")
 
+    backfill = _get(raw, "backfill", "")
+    past_seasons = _get(backfill, "past_seasons", "backfill.")
+    if (
+        not isinstance(past_seasons, int)
+        or isinstance(past_seasons, bool)
+        or not 0 <= past_seasons <= _MAX_PAST_SEASONS
+    ):
+        raise ConfigError(
+            f"backfill.past_seasons must be an integer from 0 to {_MAX_PAST_SEASONS}: "
+            f"{past_seasons!r}"
+        )
+
     base = _get(raw, "baseline", "")
     weights = _get(base, "window_weights", "baseline.")
     last5 = _get(weights, "last5", "baseline.window_weights.")
@@ -137,4 +151,5 @@ def load_config(path: Path, env: Mapping[str, str]) -> BotConfig:
         db_path=Path(_env_value(env, "BOT_DB_PATH") or DEFAULT_DB_PATH),
         state_branch=_env_value(env, "BOT_STATE_BRANCH") or DEFAULT_STATE_BRANCH,
         discord_webhook_url=_env_value(env, "DISCORD_WEBHOOK_URL"),
+        backfill_past_seasons=past_seasons,
     )
