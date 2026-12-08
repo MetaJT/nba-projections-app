@@ -7,7 +7,7 @@ from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from datetime import UTC, date, datetime
 from pathlib import Path
-from typing import Concatenate
+from typing import Concatenate, cast
 
 from nba_bot.domain import (
     GameStatus,
@@ -55,14 +55,24 @@ _LOG_FIELDS = (
 _LOG_COLUMNS = ", ".join(_LOG_FIELDS)
 
 
+def _int(value: object) -> int:
+    """Convert one INTEGER column to `int` (sqlite3 returns an int; `int()` makes it explicit)."""
+    return int(cast(int, value))
+
+
+def _float(value: object) -> float:
+    """Convert one REAL column to `float`."""
+    return float(cast(float, value))
+
+
 def _game_from_row(row: tuple[object, ...]) -> ScheduledGame:
     return ScheduledGame(
         game_id=str(row[0]),
         season=str(row[1]),
         game_date=date.fromisoformat(str(row[2])),
         tipoff_utc=_from_text(str(row[3])),
-        home_team_id=int(str(row[4])),
-        away_team_id=int(str(row[5])),
+        home_team_id=_int(row[4]),
+        away_team_id=_int(row[5]),
         status=GameStatus(str(row[6])),
     )
 
@@ -73,12 +83,48 @@ _STATS_FIELDS = (
 ).split()
 
 
+def _team_stats_from_row(row: tuple[object, ...]) -> TeamSeasonStats:
+    """Build a `TeamSeasonStats` from the `team_stats_as_of` SELECT column order."""
+    return TeamSeasonStats(
+        team_id=_int(row[0]),
+        season=str(row[1]),
+        games_played=_int(row[2]),
+        pace=_float(row[3]),
+        def_rating=_float(row[4]),
+        opp_pts_per100=_float(row[5]),
+        opp_reb_per100=_float(row[6]),
+        opp_ast_per100=_float(row[7]),
+    )
+
+
 def _log_from_row(row: tuple[object, ...]) -> PlayerGameLog:
-    values: dict[str, object] = dict(zip(_LOG_FIELDS, row, strict=True))
-    values["game_date"] = date.fromisoformat(str(values["game_date"]))
-    values["is_home"] = bool(values["is_home"])
-    values["minutes"] = float(str(values["minutes"]))
-    return PlayerGameLog(**values)  # type: ignore[arg-type]
+    v: dict[str, object] = dict(zip(_LOG_FIELDS, row, strict=True))
+    return PlayerGameLog(
+        game_id=str(v["game_id"]),
+        player_id=_int(v["player_id"]),
+        team_id=_int(v["team_id"]),
+        opponent_team_id=_int(v["opponent_team_id"]),
+        season=str(v["season"]),
+        game_date=date.fromisoformat(str(v["game_date"])),
+        is_home=bool(v["is_home"]),
+        minutes=_float(v["minutes"]),
+        pts=_int(v["pts"]),
+        reb=_int(v["reb"]),
+        ast=_int(v["ast"]),
+        oreb=_int(v["oreb"]),
+        dreb=_int(v["dreb"]),
+        fgm=_int(v["fgm"]),
+        fga=_int(v["fga"]),
+        fg3m=_int(v["fg3m"]),
+        fg3a=_int(v["fg3a"]),
+        ftm=_int(v["ftm"]),
+        fta=_int(v["fta"]),
+        stl=_int(v["stl"]),
+        blk=_int(v["blk"]),
+        tov=_int(v["tov"]),
+        pf=_int(v["pf"]),
+        plus_minus=_int(v["plus_minus"]),
+    )
 
 
 _PROJECTION_FIELDS = (
@@ -91,14 +137,14 @@ _PROJECTION_COLUMNS = ", ".join(_PROJECTION_FIELDS)
 def _projection_from_row(row: tuple[object, ...]) -> StoredProjection:
     v: dict[str, object] = dict(zip(_PROJECTION_FIELDS, row, strict=True))
     return StoredProjection(
-        projection_id=int(str(v["projection_id"])),
+        projection_id=_int(v["projection_id"]),
         projection=Projection(
-            player_id=int(str(v["player_id"])),
+            player_id=_int(v["player_id"]),
             game_id=str(v["game_id"]),
             model_name=str(v["model_name"]),
             model_version=str(v["model_version"]),
-            stats=StatLine(float(str(v["pts"])), float(str(v["reb"])), float(str(v["ast"]))),
-            expected_minutes=float(str(v["expected_minutes"])),
+            stats=StatLine(_float(v["pts"]), _float(v["reb"]), _float(v["ast"])),
+            expected_minutes=_float(v["expected_minutes"]),
             details=json.loads(str(v["details_json"])),
         ),
         created_at=_from_text(str(v["created_at"])),
@@ -122,17 +168,17 @@ def _result_from_row(row: tuple[object, ...]) -> ProjectionResult:
         if v[f"{prefix}_pts"] is None:
             return None
         return StatLine(
-            float(str(v[f"{prefix}_pts"])),
-            float(str(v[f"{prefix}_reb"])),
-            float(str(v[f"{prefix}_ast"])),
+            _float(v[f"{prefix}_pts"]),
+            _float(v[f"{prefix}_reb"]),
+            _float(v[f"{prefix}_ast"]),
         )
 
     minutes = v["actual_minutes"]
     return ProjectionResult(
-        projection_id=int(str(v["projection_id"])),
+        projection_id=_int(v["projection_id"]),
         did_play=bool(v["did_play"]),
         actual=line("actual"),
-        actual_minutes=None if minutes is None else float(str(minutes)),
+        actual_minutes=None if minutes is None else _float(minutes),
         error=line("err"),
         evaluated_at=_from_text(str(v["evaluated_at"])),
     )
@@ -151,7 +197,7 @@ def _opt_text(value: object) -> str | None:
 
 
 def _opt_int(value: object) -> int | None:
-    return None if value is None else int(str(value))
+    return None if value is None else _int(value)
 
 
 def _opt_time(value: object) -> datetime | None:
@@ -190,7 +236,7 @@ def _store_errors[**P, R](
         except sqlite3.Error as exc:
             raise StoreError(f"{method.__name__}: {exc}") from exc
 
-    return wrapper  # type: ignore[return-value]
+    return cast(Callable[Concatenate["SqliteStore", P], R], wrapper)
 
 
 class SqliteStore:
@@ -377,7 +423,7 @@ class SqliteStore:
             "ON t.team_id = m.team_id AND t.as_of_date = m.d WHERE t.season = ?",
             (season, on_or_before.isoformat(), season),
         ).fetchall()
-        return {r[0]: TeamSeasonStats(*r) for r in rows}
+        return {r[0]: _team_stats_from_row(r) for r in rows}
 
     @_store_errors
     def upsert_player_game_logs(self, logs: Sequence[PlayerGameLog]) -> None:
