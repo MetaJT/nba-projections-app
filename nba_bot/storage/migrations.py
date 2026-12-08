@@ -143,6 +143,17 @@ MIGRATIONS: list[str] = [
     );
     CREATE INDEX idx_posts_run_status ON posts (run_id, status);
     """,
+    # 6: player positions and the league-wide log index
+    """
+    CREATE TABLE player_positions (
+        player_id INTEGER PRIMARY KEY,
+        position_raw TEXT NOT NULL,
+        groups TEXT NOT NULL,
+        season TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    );
+    CREATE INDEX idx_player_game_logs_season_date ON player_game_logs (season, game_date);
+    """,
 ]
 
 

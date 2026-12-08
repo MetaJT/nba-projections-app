@@ -182,3 +182,28 @@ def test_projection_fields_and_frozen() -> None:
     p = Projection(1, "g", "baseline", "1.0.0", StatLine(1.0, 2.0, 3.0), 30.0, {"a": 1.0})
     with pytest.raises(dataclasses.FrozenInstanceError):
         p.player_id = 2  # type: ignore[misc]
+
+
+def test_position_group_values_and_names() -> None:
+    assert [(g.name, g.value) for g in domain.PositionGroup] == [
+        ("GUARD", "G"),
+        ("FORWARD", "F"),
+        ("CENTER", "C"),
+    ]
+
+
+def test_player_position_fields_types_and_frozen() -> None:
+    from typing import get_type_hints
+
+    fields = dataclasses.fields(domain.PlayerPosition)
+    assert [f.name for f in fields] == ["player_id", "position_raw", "groups", "season"]
+    hints = get_type_hints(domain.PlayerPosition)
+    assert hints == {
+        "player_id": int,
+        "position_raw": str,
+        "groups": tuple[domain.PositionGroup, ...],
+        "season": str,
+    }
+    position = domain.PlayerPosition(7, "F-G", (domain.PositionGroup.FORWARD,), "2026-27")
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        position.season = "2025-26"  # type: ignore[misc]

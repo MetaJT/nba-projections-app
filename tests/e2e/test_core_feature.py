@@ -154,7 +154,7 @@ def test_migrations_run_from_empty_and_reopen_is_idempotent(tmp_path: Path) -> N
     db = tmp_path / "bot.db"
     SqliteStore(db).close()
     conn = sqlite3.connect(db)
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == len(MIGRATIONS) == 5
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == len(MIGRATIONS)
     tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     assert {
         "teams",
@@ -171,7 +171,7 @@ def test_migrations_run_from_empty_and_reopen_is_idempotent(tmp_path: Path) -> N
     conn.close()
     SqliteStore(db).close()  # second open applies nothing and does not fail
     conn = sqlite3.connect(db)
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == 5
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == len(MIGRATIONS)
     conn.close()
 
 

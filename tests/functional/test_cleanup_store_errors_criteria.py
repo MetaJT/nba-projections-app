@@ -25,7 +25,9 @@ from nba_bot.domain import (
     GameStatus,
     PlayerGameLog,
     PlayerInfo,
+    PlayerPosition,
     PlayerStatus,
+    PositionGroup,
     PostKind,
     PostStatus,
     Projection,
@@ -448,6 +450,13 @@ def test_criterion_12_every_public_method_wraps_sqlite_errors(db: Path) -> None:
         "mark_sent": lambda: s.mark_sent("k", "m", AT),
         "mark_failed": lambda: s.mark_failed("k", "e", AT),
         "sent_pregame_posts_on": lambda: s.sent_pregame_posts_on(d),
+        "upsert_player_positions": lambda: s.upsert_player_positions(
+            [PlayerPosition(1, "C", (PositionGroup.CENTER,), "2026-27")], AT
+        ),
+        "player_positions": lambda: s.player_positions(),
+        "league_logs_before": lambda: s.league_logs_before("2026-27", d),
+        "team_logs_before": lambda: s.team_logs_before(1, "2026-27", d),
+        "game_logs": lambda: s.game_logs(GID),
     }
     # Every public Store protocol method must be exercised here.
     protocol = {n for n, _ in inspect.getmembers(base.Store, inspect.isfunction)}

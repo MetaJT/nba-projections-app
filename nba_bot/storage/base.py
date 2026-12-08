@@ -8,6 +8,7 @@ from typing import Protocol
 from nba_bot.domain import (
     PlayerGameLog,
     PlayerInfo,
+    PlayerPosition,
     PlayerStatus,
     PostKind,
     PostStatus,
@@ -135,3 +136,16 @@ class Store(Protocol):
     def mark_failed(self, post_key: str, error: str, at: datetime) -> None: ...
 
     def sent_pregame_posts_on(self, game_date: date) -> list[PostRecord]: ...
+
+    # positions and league-wide reads (feature 4)
+    def upsert_player_positions(
+        self, positions: Sequence[PlayerPosition], at: datetime
+    ) -> None: ...
+
+    def player_positions(self) -> dict[int, PlayerPosition]: ...
+
+    def league_logs_before(self, season: str, before: date) -> list[PlayerGameLog]: ...
+
+    def team_logs_before(self, team_id: int, season: str, before: date) -> list[PlayerGameLog]: ...
+
+    def game_logs(self, game_id: str) -> list[PlayerGameLog]: ...

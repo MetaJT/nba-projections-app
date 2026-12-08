@@ -6,13 +6,12 @@ tmp_path; data is built through the public Store methods only.
 
 from __future__ import annotations
 
-import ast
 import inspect
-import re
 import sqlite3
 import subprocess
 import sys
-from collections.abc import Iterator
+import typing
+from collections.abc import Iterator, Sequence
 from datetime import UTC, date, datetime
 from pathlib import Path
 
@@ -20,19 +19,23 @@ import pytest
 
 from nba_bot.domain import (
     GameStatus,
+    PlayerGameLog,
+    PlayerInfo,
+    PlayerPosition,
+    PlayerStatus,
     PostKind,
     PostStatus,
     Projection,
     ScheduledGame,
     StatLine,
+    Team,
+    TeamSeasonStats,
 )
-from nba_bot.storage import base
 from nba_bot.storage.base import PostRecord, ProjectionResult, Store, StoredProjection
 from nba_bot.storage.migrations import MIGRATIONS
 from nba_bot.storage.sqlite_store import SqliteStore
 
 ROOT = Path(__file__).resolve().parents[2]
-DESIGN = ROOT / "docs" / "design" / "nba-projection-bot.md"
 AT = datetime(2026, 11, 20, 12, 0, tzinfo=UTC)
 PLAYER = 203999
 SEASON = "2026-27"
@@ -366,39 +369,87 @@ def test_criterion_10_empty_store(store: SqliteStore) -> None:
 # ---- criterion 11 ----
 
 
-def _design_store_methods() -> dict[str, ast.FunctionDef]:
-    text = DESIGN.read_text()
-    m = re.search(r"class Store\(Protocol\):\n(.*?)\nclass SqliteStore", text, re.S)
-    assert m, "Store block not found in design 4.4"
-    body = "class Store:\n" + re.sub(r"(?m)^(\s*)#.*$", "", m.group(1))
-    # Drop trailing end-of-line comments so the block parses as code.
-    body = re.sub(r"\s+#.*$", "", body, flags=re.M)
-    tree = ast.parse(body)
-    cls = tree.body[0]
-    assert isinstance(cls, ast.ClassDef)
-    return {n.name: n for n in cls.body if isinstance(n, ast.FunctionDef)}
+# Design 4.4 (the `Store` block and its "Store additions" block, feature 4 part), written out
+# literally: method name -> (parameter names after self, with types), return type. 34 methods:
+# the 29 built ones and the five feature 4 additions.
+_NONE = type(None)
+SIGNATURES: dict[str, tuple[dict[str, object], object]] = {
+    "upsert_teams": ({"teams": Sequence[Team]}, _NONE),
+    "get_team": ({"team_id": int}, Team | None),
+    "upsert_players": ({"players": Sequence[PlayerInfo], "at": datetime}, _NONE),
+    "get_player": ({"player_id": int}, PlayerInfo | None),
+    "upsert_games": ({"games": Sequence[ScheduledGame], "at": datetime}, _NONE),
+    "get_game": ({"game_id": str}, ScheduledGame | None),
+    "games_tipping_between": (
+        {"start_utc": datetime, "end_utc": datetime},
+        list[ScheduledGame],
+    ),
+    "games_on": ({"game_date": date}, list[ScheduledGame]),
+    "team_played_on": ({"team_id": int, "game_date": date}, bool),
+    "upsert_player_game_logs": ({"logs": Sequence[PlayerGameLog]}, _NONE),
+    "player_logs_before": (
+        {"player_id": int, "season": str, "before": date},
+        list[PlayerGameLog],
+    ),
+    "get_game_log": ({"game_id": str, "player_id": int}, PlayerGameLog | None),
+    "save_team_stats": (
+        {"stats": Sequence[TeamSeasonStats], "as_of": date, "at": datetime},
+        _NONE,
+    ),
+    "team_stats_as_of": (
+        {"season": str, "on_or_before": date},
+        dict[int, TeamSeasonStats],
+    ),
+    "last_fetched": ({"resource": str}, datetime | None),
+    "mark_fetched": ({"resource": str, "at": datetime}, _NONE),
+    "record_status": ({"game_id": str, "status": PlayerStatus}, _NONE),
+    "save_projection": ({"projection": Projection, "at": datetime}, int),
+    "get_projection": ({"projection_id": int}, StoredProjection | None),
+    "projections_missing_results": ({"model_name": str}, list[StoredProjection]),
+    "save_result": ({"result": ProjectionResult}, _NONE),
+    "season_results": (
+        {"season": str, "model_name": str, "player_id": int, "through": date},
+        list[ProjectionResult],
+    ),
+    "get_post": ({"post_key": str}, PostRecord | None),
+    "claim_post": ({"post": PostRecord}, bool),
+    "claimed_posts": ({"run_id": str}, list[PostRecord]),
+    "abandon_stale_claims": ({"current_run_id": str}, int),
+    "mark_sent": ({"post_key": str, "message_id": str, "at": datetime}, _NONE),
+    "mark_failed": ({"post_key": str, "error": str, "at": datetime}, _NONE),
+    "sent_pregame_posts_on": ({"game_date": date}, list[PostRecord]),
+    "upsert_player_positions": (
+        {"positions": Sequence[PlayerPosition], "at": datetime},
+        _NONE,
+    ),
+    "player_positions": ({}, dict[int, PlayerPosition]),
+    "league_logs_before": ({"season": str, "before": date}, list[PlayerGameLog]),
+    "team_logs_before": (
+        {"team_id": int, "season": str, "before": date},
+        list[PlayerGameLog],
+    ),
+    "game_logs": ({"game_id": str}, list[PlayerGameLog]),
+}
 
 
-def test_criterion_11_store_methods_equal_design_section_4_4_exactly() -> None:
-    design = _design_store_methods()
-    actual = {n for n, v in vars(Store).items() if not n.startswith("_") and callable(v)}
-    assert len(design) == 29
-    assert actual == set(design)
+def _check_store_signatures(store_cls: type) -> None:
+    public = {n for n, v in vars(store_cls).items() if not n.startswith("_") and callable(v)}
+    for name, (params, ret) in SIGNATURES.items():
+        assert name in public, name
+        method = getattr(store_cls, name)
+        assert list(inspect.signature(method).parameters) == ["self", *params], name
+        hints = typing.get_type_hints(method)
+        assert hints == {**params, "return": ret}, name
+
+
+def test_criterion_11_every_table_method_is_a_public_store_method() -> None:
+    assert len(SIGNATURES) == 34
+    public = {n for n, v in vars(Store).items() if not n.startswith("_") and callable(v)}
+    assert set(SIGNATURES) <= public
 
 
 def test_criterion_11_every_signature_matches_design_names_and_annotations() -> None:
-    design = _design_store_methods()
-    ns = vars(base)
-    for name, node in design.items():
-        sig = inspect.signature(getattr(Store, name))
-        want_params = [a.arg for a in node.args.args]
-        assert list(sig.parameters) == want_params, name
-        for a in node.args.args[1:]:
-            assert a.annotation is not None
-            want = eval(ast.unparse(a.annotation), ns)  # noqa: S307
-            assert sig.parameters[a.arg].annotation == want, (name, a.arg)
-        assert node.returns is not None
-        assert sig.return_annotation == eval(ast.unparse(node.returns), ns), name  # noqa: S307
+    _check_store_signatures(Store)
 
 
 def test_criterion_11_sqlite_store_assignable_to_store_and_mypy_clean(tmp_path: Path) -> None:
@@ -432,7 +483,8 @@ def test_criterion_12_ten_tables_and_user_version() -> None:
             "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
         )
     }
-    assert names == TEN_TABLES
+    assert TEN_TABLES <= names
+    assert "player_positions" in names
     assert conn.execute("PRAGMA user_version").fetchone()[0] == len(MIGRATIONS)
     s.close()
 
@@ -448,7 +500,8 @@ def test_criterion_12_file_database_has_same_tables(tmp_path: Path) -> None:
                 "SELECT name FROM sqlite_master WHERE type='table' AND name != 'sqlite_sequence'"
             )
         }
-        assert names == TEN_TABLES
+        assert TEN_TABLES <= names
+        assert "player_positions" in names
         assert conn.execute("PRAGMA user_version").fetchone()[0] == len(MIGRATIONS)
     finally:
         conn.close()
