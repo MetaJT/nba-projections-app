@@ -362,10 +362,13 @@ stale database over the real one. Everything below fails closed.
      permission failure, git missing): raise `StatePullError` naming the git command and
      its stderr's last line. Only exit 2 means "no branch yet"; a builder must not treat
      any other failure that way.
-  3. Branch exists: `git fetch origin <branch>`, then `git show FETCH_HEAD:<file name>`
-     into a temporary file in `db_path`'s directory, then rename it over `db_path`. Any
-     non-zero exit raises `StatePullError`, and the temporary file is removed. `remote_sha`
-     is the fetched commit (`git rev-parse FETCH_HEAD`).
+  3. Branch exists: `git fetch origin refs/heads/<branch>` (the full ref, so a tag with
+     the same name is never fetched instead), then `git cat-file blob FETCH_HEAD:<file
+     name>` (which refuses anything that is not a file, such as a directory) into a
+     temporary file in `db_path`'s directory, then rename it over `db_path`. Any non-zero
+     exit raises `StatePullError`, and the temporary file is removed. `remote_sha` is the
+     fetched commit (`git rev-parse FETCH_HEAD`), and it must be 40 lowercase hex
+     characters, else `StatePullError` (R33).
   4. Branch does not exist: if a file already exists at `db_path`, raise `StatePullError`
      ("local database exists but <branch> does not; move it away first"); the design never
      publishes a database that did not come from the branch, and never deletes a local
@@ -373,9 +376,13 @@ stale database over the real one. Everything below fails closed.
   5. Write `meta.json` (with `db_sha256` of the written file, or null), then return
      `StateMeta`.
 - **`push_state`** (R26, R28):
-  1. Read `meta.json`. Missing, not valid JSON, missing a key, or a `branch` that differs
-     from the `branch` argument: raise `StatePushError` ("no state pull for <branch> in
-     this checkout"); no git call.
+  1. Read `meta.json`. Missing, not valid JSON, missing a key, a `branch` that differs
+     from the `branch` argument, a `remote_sha` that is neither `null` nor exactly 40
+     lowercase hex characters, or a `db_sha256` that is neither `null` nor exactly 64
+     lowercase hex characters: raise `StatePushError` ("no state pull for <branch> in
+     this checkout"); no git call (R28, R33). Git reads the lease's expected value as a
+     revision, so only a full sha may reach it; a ref name such as `FETCH_HEAD` could
+     otherwise pass the lease.
   2. No file at `db_path`: raise `StatePushError` ("no database to push"); no git call. A
      run that pulled and then wrote nothing has nothing to publish, and a missing file
      after a pull that wrote one means something removed it.
@@ -388,6 +395,15 @@ stale database over the real one. Everything below fails closed.
      overwriting it. A plain push is never used.
   5. After a successful push, update `meta.json` to the new commit and sha256, so a second
      `state push` in the same run is a no-op or a correct lease.
+- **Filesystem errors** (R33). Every `OSError` inside `pull_state` (the `meta.json`
+  unlink, the `mkdir`, the temporary file's creation, write and rename, reading the
+  database to hash it, the `meta.json` write) becomes `StatePullError` chained `from` it;
+  inside `push_state` (reading the database, the `meta.json` rewrite) it becomes
+  `StatePushError`. The temporary file is created inside the cleanup `try`, so it is
+  removed (and its descriptor closed) on any failure. Failing closed is unchanged: a
+  failed pull writes no `meta.json`; if the `meta.json` rewrite after a successful push
+  fails, the error says the commit was pushed but not recorded, and the old `meta.json`
+  makes the next push's lease fail rather than overwrite.
 - **CLI** (4.10): `StatePullError` and `StatePushError` each print one stderr line
   (`state error: <message>`, newlines replaced by spaces, no traceback) and return 1. In
   every workflow `state pull` is the first state step and nothing after a failed pull
@@ -3222,7 +3238,9 @@ only through `env:` or `if:` (2.3).
   over the real one.
 - **R28. Push without a pull** (Q4; 2.5). A missing or unreadable `meta.json`, one for
   another branch, or a missing database file raises `StatePushError` before any git call.
-  `meta.json` gains a `branch` key and is updated after a successful push.
+  `meta.json` gains a `branch` key and is updated after a successful push. Amended by R33:
+  `meta.json` is also refused when `remote_sha` is not `null` or 40 lowercase hex
+  characters, or `db_sha256` is not `null` or 64 lowercase hex characters.
 - **R29. `BackfillSummary.seasons`** (Q6; 4.6). Every past season covered, fetched or
   skipped; `skipped` says which resources were not fetched.
 - **R30. Push after a failed ingest or backfill** (Q7; 2.3). `backfill.yml` runs
@@ -3240,6 +3258,31 @@ only through `env:` or `if:` (2.3).
   because the count exists to show how many players lack a position (7.3 item 3), not how
   many rows the source repeated. This replaces the "first row wins" reading that ticket 04
   was built to.
+- **R33. State branch hardening** (the ticket projection-data/06 reviewer's warnings in
+  docs/factory/warnings.md; 2.5, amends R28). All four points are accepted; each closes a
+  way for a pull or push to act on the wrong data or to escape the one-line error contract,
+  and none changes a signature, the CLI, `meta.json`'s keys, or anything `run_backfill`,
+  `refresh_positions`, `Deps.position_provider` or the `backfill` and `positions` commands
+  use.
+  1. **Sha formats.** `push_state` refuses a `meta.json` whose `remote_sha` is not `null`
+     or 40 lowercase hex characters, or whose `db_sha256` is not `null` or 64 lowercase hex
+     characters, with `StatePushError` before any git call; `pull_state` checks the
+     `rev-parse` result the same way. Git reads the lease's expected value as a revision,
+     so a ref name such as `FETCH_HEAD` could otherwise satisfy it. (The repository uses
+     SHA-1 object ids, as GitHub does; a SHA-256 repository would need this changed.)
+  2. **Full ref on fetch.** `git fetch origin refs/heads/<branch>`, so a same-named tag is
+     never restored. The push already names `refs/heads/<branch>` in both the lease and the
+     destination; that stays.
+  3. **`git cat-file blob`** replaces `git show` for reading the database out of the
+     fetched commit, so a path that is a directory (or anything but a blob) fails the pull
+     instead of writing a tree listing as the database.
+  4. **Filesystem errors** in `pull_state` and `push_state` become `StatePullError` and
+     `StatePushError` (chained), with the temporary file created inside the cleanup `try`,
+     so `state` always prints one line and the descriptor never leaks.
+  Placement: one hardening ticket in feature `projection-data` (about 40 changed lines of
+  code). It has no ordering constraint against ticket 08, which only adds the workflow and
+  the doc and runs nothing; it must merge into `feature/projection-data` before the feature
+  merges into `main`, and so before the first real backfill run that creates `bot-data`.
 
 ---
 
