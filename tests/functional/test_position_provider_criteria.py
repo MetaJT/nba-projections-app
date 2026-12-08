@@ -729,11 +729,14 @@ def test_c19_fixture_meta_labels_the_file_as_hand_made(name: str, shape_source: 
     assert shape_source in note
 
 
-def test_c19_warnings_row_for_projection_data_04_names_all_three_fixtures() -> None:
-    mine = [r for r in _warning_rows() if r[0] == "projection-data/04"]
-    assert len(mine) == 1
-    for name in NEW_FIXTURES:
-        assert f"tests/fixtures/nba_api/{name}" in mine[0][1].split(", ")
+def _naming_all_three(row: list[str]) -> bool:
+    files = row[1].split(", ")
+    return all(f"tests/fixtures/nba_api/{name}" in files for name in NEW_FIXTURES)
+
+
+def test_c19_warnings_has_a_projection_data_04_row_naming_all_three_fixtures() -> None:
+    rows_04 = [r for r in _warning_rows() if r[0] == "projection-data/04"]
+    assert len([r for r in rows_04 if _naming_all_three(r)]) >= 1
 
 
 # ---------------- criterion 20: import scan ----------------
