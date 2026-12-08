@@ -16,7 +16,8 @@ pytest
 ## Probe
 
 `probe` calls every data provider against the real sources and prints one line per
-provider (row count and field names). It never opens the store.
+provider (row count and field names). It never opens the store. It also lists the
+`position` texts it sees for the current season and for the oldest backfill season.
 
 ```
 python -m nba_bot probe --save-dir <dir>

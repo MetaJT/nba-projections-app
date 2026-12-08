@@ -9,6 +9,9 @@ window_max_minutes = 75
 [model]
 published = "baseline"
 
+[backfill]                             # D26
+past_seasons = 3                       # seasons before the current one (Jordan, 2026-12-02)
+
 [baseline]
 version = "1.0.0"
 window_weights = { last5 = 0.5, last15 = 0.3, season = 0.2 }

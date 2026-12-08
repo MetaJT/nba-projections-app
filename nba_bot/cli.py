@@ -6,9 +6,11 @@ import json
 import logging
 import os
 import sys
+from collections import Counter
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from nba_bot import __version__
 from nba_bot.clock import Clock, SystemClock
@@ -16,6 +18,7 @@ from nba_bot.config import BotConfig, ConfigError, load_config
 from nba_bot.domain import (
     PlayerGameLog,
     PlayerInfo,
+    PlayerPosition,
     PlayerStatus,
     ScheduledGame,
     Team,
@@ -26,13 +29,16 @@ from nba_bot.providers.base import ProviderError, StatsProvider, StatusProvider
 from nba_bot.providers.espn_status_provider import EspnStatusProvider, parse_injuries
 from nba_bot.providers.nba_api_provider import (
     NbaApiStatsProvider,
+    _result_set_rows,
     parse_player_game_logs,
+    parse_player_positions,
     parse_players,
+    parse_position,
     parse_schedule,
     parse_team_stats,
     parse_teams,
 )
-from nba_bot.seasons import nba_date, season_for
+from nba_bot.seasons import nba_date, previous_seasons, season_for
 from nba_bot.storage.base import Store, StoreError
 from nba_bot.storage.sqlite_store import SqliteStore
 
@@ -91,6 +97,21 @@ def _describe(method: str, rows: Sequence[object], element: type) -> str:
     return f"{method}: {len(rows)} rows; fields: {names}"
 
 
+def _describe_positions(season: str, raw: dict[str, Any]) -> str:
+    """Describe a player-index response, listing every raw POSITION text it holds."""
+    parsed = parse_player_positions(raw, season)
+    texts = [row["POSITION"] for row in _result_set_rows(raw, "PlayerIndex")]
+    counts = Counter(json.dumps(text) for text in texts)
+    ordered = sorted(counts.items(), key=lambda item: (-item[1], item[0]))
+    listed = ", ".join(f"{text}={count}" for text, count in ordered)
+    unparsed = sum(1 for text in texts if parse_position(text or "") == ())
+    names = ", ".join(f.name for f in dataclasses.fields(PlayerPosition))
+    return (
+        f"get_player_positions({season}): {len(parsed)} rows; fields: {names}; "
+        f"positions: {listed}; unparsed: {unparsed}"
+    )
+
+
 def _run_probe(config: BotConfig, save_dir: Path | None) -> int:
     clock = SystemClock()
     now = clock.now()
@@ -141,6 +162,11 @@ def _run_probe(config: BotConfig, save_dir: Path | None) -> int:
         parsed = parse_team_stats(advanced, opponent, season)
         return _describe("get_team_stats", parsed, TeamSeasonStats)
 
+    def positions(position_season: str, name: str) -> str:
+        raw = nba.fetch_player_positions(position_season)
+        _save(save_dir, name, raw)
+        return _describe_positions(position_season, raw)
+
     def statuses() -> str:
         raw = espn.fetch_injuries()
         _save(save_dir, "espn/injuries.json", raw)
@@ -152,6 +178,17 @@ def _run_probe(config: BotConfig, save_dir: Path | None) -> int:
     step("get_players", players)
     step("get_player_game_logs", game_logs)
     step("get_team_stats", team_stats)
+    step(
+        f"get_player_positions({season})",
+        lambda: positions(season, "nba_api/player_index.json"),
+    )
+    past = previous_seasons(season, config.backfill_past_seasons)
+    if past:
+        oldest = past[-1]
+        step(
+            f"get_player_positions({oldest})",
+            lambda: positions(oldest, f"nba_api/player_index_{oldest}.json"),
+        )
     step("get_statuses", statuses)
     return 1 if failed else 0
 
