@@ -3,6 +3,7 @@
 import inspect
 import sqlite3
 from collections.abc import Callable, Sequence
+from dataclasses import fields
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any, get_type_hints
@@ -114,24 +115,28 @@ def test_first_five_migrations_are_unchanged() -> None:
 
 def test_opens_a_version_five_database_and_upgrades_it(tmp_path: Path) -> None:
     path = tmp_path / "v5.db"
-    conn = sqlite3.connect(path)
-    for index, script in enumerate(MIGRATIONS[0:5]):
-        conn.executescript(f"BEGIN;\n{script}\nPRAGMA user_version = {index + 1};\nCOMMIT;")
-    conn.close()
-    seed = SqliteStore(path)
     team = Team(1, "BOS", "Celtics")
     game = ScheduledGame(
         "g1", "2026-27", date(2026, 11, 20), datetime(2026, 11, 21, 0, 30, tzinfo=UTC),
         1, 2, GameStatus.FINAL,
     )  # fmt: skip
     log = _log("g1", 5, 1, date(2026, 11, 20))
-    seed.upsert_teams([team])
-    seed.upsert_games([game], AT)
-    seed.upsert_player_game_logs([log])
-    seed._conn.execute("DROP TABLE player_positions")
-    seed._conn.execute("DROP INDEX idx_player_game_logs_season_date")
-    seed._conn.execute("PRAGMA user_version = 5")
-    seed.close()
+    conn = sqlite3.connect(path)
+    for script in MIGRATIONS[0:5]:
+        conn.executescript(script)
+    conn.execute("PRAGMA user_version = 5")
+    conn.execute("INSERT INTO teams VALUES (?, ?, ?)", (1, "BOS", "Celtics"))
+    conn.execute(
+        "INSERT INTO games VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        ("g1", "2026-27", "2026-11-20", "2026-11-21T00:30:00+00:00", 1, 2, "final", "x"),
+    )
+    values = [log.game_date.isoformat() if f == "game_date" else int(v) if f == "is_home" else v
+              for f, v in ((f.name, getattr(log, f.name)) for f in fields(log))]  # fmt: skip
+    conn.execute(f"INSERT INTO player_game_logs VALUES ({', '.join('?' for _ in values)})", values)
+    conn.commit()
+    names = {r[0] for r in conn.execute("SELECT name FROM sqlite_master")}
+    assert "player_positions" not in names
+    conn.close()
 
     store = SqliteStore(path)
     assert store._conn.execute("PRAGMA user_version").fetchone()[0] == len(MIGRATIONS)
