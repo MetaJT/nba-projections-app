@@ -1,7 +1,7 @@
 # 03: Migration 6, position types, `previous_seasons`, store additions, and the `Store` test rewrite
 
 **Feature:** projection-data
-**Status:** todo
+**Status:** merged
 
 > Also closes these docs/factory/warnings.md rows, removed from that file now, because the
 > design assigns their fix to this ticket (4.4 "Store additions", 7.1 last row): core/10

@@ -38,3 +38,4 @@ One entry per ticket, added by the orchestrator when the ticket closes.
 | test-cleanup/07-telemetry-checks-without-skips | test-cleanup | yes | 0 | no | Asked for this ticket (no skipped tests in CI) |
 | projection-data/01-cleanup-store-row-helpers | projection-data | no | 1 | no | Design and tickets pre-approved by Jordan (standing approval) |
 | projection-data/02-cleanup-request-spacing-and-probe-errors | projection-data | yes | 0 | no | None |
+| projection-data/03-store-positions-and-league-reads | projection-data | no | 2 | no | None. The TPM amended the ticket twice for gaps the builder and validator found |
