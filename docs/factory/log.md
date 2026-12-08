@@ -41,3 +41,4 @@ One entry per ticket, added by the orchestrator when the ticket closes.
 | projection-data/03-store-positions-and-league-reads | projection-data | no | 2 | no | None. The TPM amended the ticket twice for gaps the builder and validator found |
 | projection-data/04-position-provider-and-fixtures | projection-data | no | 2 | no | None. Round 1 was a design change (R32) the architect made after validation; round 2 was the reviewer |
 | projection-data/05-backfill-config-and-probe-position-steps | projection-data | yes | 0 | no | None. The TPM amended the ticket once before validation, for 18 older tests the builder found it did not name |
+| projection-data/06-state-branch-and-state-commands | projection-data | yes | 0 | no | None |

@@ -1,7 +1,7 @@
 # 06: `ops/state_branch.py` and the `state pull` / `state push` commands
 
 **Feature:** projection-data
-**Status:** todo
+**Status:** merged
 
 ## Goal
 
