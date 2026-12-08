@@ -206,7 +206,12 @@ Protocol and tests:
     criterion 11 check fails (the validator shows this fail check in its report).
 21. Given a scratch copy of the branch (never committed) in which `Store` and `SqliteStore`
     gain one more dummy method and `MIGRATIONS` gains a migration 7 that creates one dummy
-    table, when the full suite runs on that copy, then every test passes except
+    table with exactly two columns (for example `CREATE TABLE dummy_t (a INTEGER PRIMARY
+    KEY, b TEXT)`; two, because the `_counts` helper in
+    `tests/functional/test_cleanup_store_errors_criteria.py` sorts every table with
+    `ORDER BY 1, 2` and fails on a one-column table, a known gap logged in
+    docs/factory/warnings.md and not fixed by this ticket), when the full suite runs on
+    that copy, then every test passes except
     `test_criterion_12_every_public_method_wraps_sqlite_errors`, which fails naming the
     dummy method (it is meant to: criterion 18 keeps it exact, so a new method must get an
     entry there); so no other test pins an exact count or set of `Store` members or
