@@ -59,13 +59,13 @@ def test_team_stats_round_trip_all_fields_distinct() -> None:
 def test_game_log_round_trip_all_fields_distinct() -> None:
     store = SqliteStore(":memory:")
     log = PlayerGameLog(
-        "g9", 11, 12, 13, "2026-27", date(2026, 11, 20), True, 31.0,
+        "g9", 101, 102, 103, "2026-27", date(2026, 11, 20), True, 31.0,
         1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, -7,
     )  # fmt: skip
     store.upsert_player_game_logs([log])
     for got in (
-        store.get_game_log("g9", 11),
-        store.player_logs_before(11, "2026-27", date(2026, 11, 21))[0],
+        store.get_game_log("g9", 101),
+        store.player_logs_before(101, "2026-27", date(2026, 11, 21))[0],
     ):
         assert got == log
         assert got is not None
