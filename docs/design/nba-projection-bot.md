@@ -1308,7 +1308,14 @@ TPM, since the call count and spacing change.
    skipped rows (not one per row; many inactive players have no position). The WARNING is
    logged only when the count is above 0; a call that skips nothing logs nothing (decision
    R31, TPM Q8).
-4. A `PERSON_ID` listed twice: the first row wins.
+4. A `PERSON_ID` listed more than once (decision R32): rows are read in document order,
+   and the **first row whose position is readable** (does not give `()`) wins. Rows for
+   that id before it (unreadable) and after it (readable or not) are dropped. An id whose
+   rows are all unreadable gives no `PlayerPosition`. Rules 3 and 4 combine like this: the
+   skipped count in rule 3 counts **player ids** that end with no readable row, once each,
+   not rows; a dropped duplicate row of an id that has a winning row is not counted. So
+   for a single-row id the count is unchanged, and the output holds at most one
+   `PlayerPosition` per id, in the order of each id's winning row.
 
 **Two positions** (D18). A player listed at two positions belongs to both groups with
 equal weight: his position factor is the mean of the factors of his groups, and his stat
@@ -3223,6 +3230,16 @@ only through `env:` or `if:` (2.3).
   seasons that succeeded are kept; the job still ends red. Safe because the store commits
   per call and the push keeps its lease.
 - **R31. Skipped-rows WARNING** (Q8; 4.3). Logged only when at least one row was skipped.
+- **R32. Duplicate ids with unreadable positions** (raised by the ticket 04 validator; 4.3
+  parse rule 4). The first readable row for a `PERSON_ID` wins, not the first row. A player
+  left without a position loses the position half of every opponent factor (D18 falls back
+  to the team number), so a readable listing must never be thrown away because an
+  unreadable one came first; and when every row is readable, this still picks the first
+  row, so the earlier rule is unchanged for the normal case. The skipped count in rule 3
+  counts ids left with no readable row, once each; dropped duplicate rows are not counted,
+  because the count exists to show how many players lack a position (7.3 item 3), not how
+  many rows the source repeated. This replaces the "first row wins" reading that ticket 04
+  was built to.
 
 ---
 
