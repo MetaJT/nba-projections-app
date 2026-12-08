@@ -152,17 +152,17 @@ def test_parse_player_positions_season_is_the_argument(index_raw: Raw) -> None:
     assert {p.season for p in result} == {"1999-00"}
 
 
-def test_one_warning_with_the_skipped_count(
+def test_one_warning_with_the_count_of_ids_without_a_readable_row(
     index_raw: Raw, caplog: pytest.LogCaptureFixture
 ) -> None:
     with caplog.at_level(logging.WARNING):
         parse_player_positions(index_raw, SEASON)
     assert [(r.levelno, r.getMessage()) for r in caplog.records] == [
-        (logging.WARNING, "skipped 2 player index rows with no readable position")
+        (logging.WARNING, "skipped 2 player ids with no readable position")
     ]
 
 
-def test_warning_counts_every_unreadable_row(
+def test_warning_counts_each_id_without_a_readable_row(
     index_raw: Raw, caplog: pytest.LogCaptureFixture
 ) -> None:
     set_value(index_raw, 0, "POSITION", "PG")
@@ -171,7 +171,7 @@ def test_warning_counts_every_unreadable_row(
         result = parse_player_positions(index_raw, SEASON)
     assert len(result) == 318
     assert [r.getMessage() for r in caplog.records] == [
-        "skipped 4 player index rows with no readable position"
+        "skipped 4 player ids with no readable position"
     ]
 
 
@@ -186,28 +186,63 @@ def test_column_order_does_not_change_the_result(index_raw: Raw) -> None:
     assert parse_player_positions(shuffled, SEASON) == original
 
 
-def test_repeated_person_id_keeps_the_first_row(index_raw: Raw) -> None:
-    repeat = list(rows_of(index_raw)[0])
-    repeat[col(index_raw, "POSITION")] = "C"
-    rows_of(index_raw).append(repeat)
-    result = parse_player_positions(index_raw, SEASON)
-    mine = [p for p in result if p.player_id == 1629029]
-    assert mine == [PlayerPosition(1629029, "G", (G,), SEASON)]
-    assert len(result) == 320
+def id_text_raw(rows: list[tuple[object, object]]) -> Raw:
+    """A minimal PlayerIndex response holding only the given (PERSON_ID, POSITION) rows."""
+    return {
+        "resultSets": [
+            {
+                "name": "PlayerIndex",
+                "headers": ["PERSON_ID", "POSITION"],
+                "rowSet": [list(r) for r in rows],
+            }
+        ]
+    }
 
 
-def test_repeated_person_id_after_an_unreadable_first_row_is_still_one_skip(
-    index_raw: Raw, caplog: pytest.LogCaptureFixture
+def pos(player_id: int, text: str, groups: tuple[PositionGroup, ...]) -> PlayerPosition:
+    return PlayerPosition(player_id, text, groups, SEASON)
+
+
+# (rows, expected result, number of ids with no readable row) for the R32 duplicate-id rule.
+DUPLICATE_CASES = [
+    pytest.param([(7, ""), (7, "F-C")], [pos(7, "F-C", (F, C))], 0, id="unreadable-then-readable"),
+    pytest.param([(7, "G"), (7, "F-C")], [pos(7, "G", (G,))], 0, id="both-readable-first-wins"),
+    pytest.param([(7, "G"), (7, "")], [pos(7, "G", (G,))], 0, id="readable-then-unreadable"),
+    pytest.param([(7, ""), (7, None), (7, "X")], [], 1, id="all-unreadable-count-once"),
+    pytest.param(
+        [(5, ""), (6, "C"), (5, "F"), (8, "G")],
+        [pos(6, "C", (C,)), pos(5, "F", (F,)), pos(8, "G", (G,))],
+        0,
+        id="output-in-winning-row-order",
+    ),
+    pytest.param(
+        [(1, ""), (1, None), (2, "C"), (3, "X"), (4, ""), (4, "G")],
+        [pos(2, "C", (C,)), pos(4, "G", (G,))],
+        2,
+        id="count-ids-not-rows",
+    ),
+    pytest.param(
+        [(7, "F"), (7, "X"), (7, "G"), (7, "")], [pos(7, "F", (F,))], 0, id="many-rows-one-id"
+    ),
+]
+
+
+@pytest.mark.parametrize(("rows", "expected", "unreadable"), DUPLICATE_CASES)
+def test_duplicate_ids_first_readable_row_wins_in_winning_row_order(
+    rows: list[tuple[object, object]],
+    expected: list[PlayerPosition],
+    unreadable: int,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
-    repeat = list(rows_of(index_raw)[0])
-    set_value(index_raw, 0, "POSITION", "PG")
-    rows_of(index_raw).append(repeat)
     with caplog.at_level(logging.WARNING):
-        result = parse_player_positions(index_raw, SEASON)
-    assert 1629029 not in [p.player_id for p in result]
-    assert [r.getMessage() for r in caplog.records] == [
-        "skipped 3 player index rows with no readable position"
-    ]
+        result = parse_player_positions(id_text_raw(rows), SEASON)
+    assert result == expected
+    logged = [(r.levelno, r.getMessage()) for r in caplog.records]
+    if unreadable:
+        message = f"skipped {unreadable} player ids with no readable position"
+        assert logged == [(logging.WARNING, message)]
+    else:
+        assert logged == []
 
 
 def test_empty_row_set_gives_empty_list_and_no_warning(

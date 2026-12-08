@@ -320,22 +320,22 @@ def parse_position(text: str) -> tuple[PositionGroup, ...]:
 
 def parse_player_positions(raw: Mapping[str, Any], season: str) -> list[PlayerPosition]:
     positions: list[PlayerPosition] = []
-    seen: set[int] = set()
-    skipped = 0
+    won: set[int] = set()
+    listed: set[int] = set()
     for row in _result_set_rows(raw, "PlayerIndex"):
         player_id = _as_int(row["PERSON_ID"], "PERSON_ID")
-        if player_id in seen:
-            continue  # a PERSON_ID listed twice: the first row wins
-        seen.add(player_id)
+        listed.add(player_id)
+        if player_id in won:
+            continue  # R32: the first readable row of an id wins; later rows are dropped
         text = row["POSITION"]
         position_raw = "" if text is None else _as_str(text, "POSITION")
         groups = parse_position(position_raw)
-        if not groups:
-            skipped += 1
-            continue
-        positions.append(PlayerPosition(player_id, position_raw, groups, season))
-    if skipped:
-        logger.warning("skipped %d player index rows with no readable position", skipped)
+        if groups:
+            won.add(player_id)
+            positions.append(PlayerPosition(player_id, position_raw, groups, season))
+    unreadable = len(listed - won)
+    if unreadable:
+        logger.warning("skipped %d player ids with no readable position", unreadable)
     return positions
 
 
