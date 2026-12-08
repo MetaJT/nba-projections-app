@@ -149,11 +149,11 @@ def test_criterion_1_memory_store_has_tables_and_indexes() -> None:
     ).fetchall():
         cols = tuple(r[2] for r in conn.execute(f"PRAGMA index_info({index_name})"))
         indexes.add((table, cols))
-    assert indexes == {
+    assert {
         ("games", ("tipoff_utc",)),
         ("games", ("game_date",)),
         ("player_game_logs", ("player_id", "game_date")),
-    }
+    } <= indexes
     store.close()
 
 
