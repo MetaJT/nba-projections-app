@@ -79,7 +79,7 @@ def _sha256_of(path: Path) -> str:
 
 def _write_meta(path: Path, branch: str, remote_sha: str | None, db_sha256: str | None) -> None:
     meta = {"branch": branch, "remote_sha": remote_sha, "db_sha256": db_sha256}
-    path.write_text(json.dumps(meta), encoding="utf-8")
+    _write_atomic(path, json.dumps(meta).encode("utf-8"))
 
 
 def pull_state(repo_dir: Path, branch: str, db_path: Path) -> StateMeta:
@@ -132,24 +132,35 @@ def _fetch_database(repo_dir: Path, branch: str, db_path: Path) -> str:
 
 def _replace_file(db_path: Path, content: bytes) -> None:
     """Write ``content`` to a temporary file beside ``db_path``, then rename it over."""
+    try:
+        _write_atomic(db_path, content)
+    except OSError as exc:
+        raise StatePullError(f"cannot write {db_path}: {exc}") from exc
+
+
+def _write_atomic(path: Path, content: bytes) -> None:
+    """Replace ``path`` with ``content`` via a temp file and rename; keep ``path`` on error.
+
+    Raises the original ``OSError`` after closing the descriptor and removing the temp file.
+    """
     fd: int | None = None
     tmp: Path | None = None
     try:
-        fd, tmp_name = tempfile.mkstemp(dir=db_path.parent, prefix=f".{db_path.name}.")
+        fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
         tmp = Path(tmp_name)
         handle = os.fdopen(fd, "wb")
         fd = None  # the file object owns the descriptor now
         with handle:
             handle.write(content)
-        os.replace(tmp, db_path)
-    except OSError as exc:
+        os.replace(tmp, path)
+    except OSError:
         if fd is not None:
             with contextlib.suppress(OSError):
                 os.close(fd)
         if tmp is not None:
             with contextlib.suppress(OSError):
                 tmp.unlink(missing_ok=True)
-        raise StatePullError(f"cannot write {db_path}: {exc}") from exc
+        raise
 
 
 def _read_meta(meta_path: Path, branch: str) -> StateMeta:

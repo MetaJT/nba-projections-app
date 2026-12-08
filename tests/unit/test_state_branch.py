@@ -7,6 +7,7 @@ import subprocess
 import tempfile
 from collections.abc import Callable
 from pathlib import Path
+from typing import BinaryIO
 
 import pytest
 
@@ -705,7 +706,7 @@ def test_pull_turns_a_failed_meta_write_into_a_chained_pull_error_and_leaves_no_
     repos: Repos, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     error = PermissionError("denied")
-    _fail_call(Path, "write_text")(monkeypatch, error)
+    _fail_call(os, "replace")(monkeypatch, error)
     with pytest.raises(StatePullError) as raised:
         pull_state(repos.work, BRANCH, repos.db)
     assert raised.value.__cause__ is error
@@ -758,7 +759,7 @@ def test_push_whose_meta_rewrite_fails_reports_the_pushed_sha_and_keeps_the_old_
     meta_before = repos.meta.read_bytes()
     error = PermissionError("denied")
     with monkeypatch.context() as patch:
-        _fail_call(Path, "write_text")(patch, error)
+        _fail_call(os, "replace")(patch, error)
         with pytest.raises(StatePushError, match=r"pushed but not recorded") as raised:
             push_state(repos.work, BRANCH, repos.db, "m")
     first = repos.remote_sha()
@@ -769,3 +770,82 @@ def test_push_whose_meta_rewrite_fails_reports_the_pushed_sha_and_keeps_the_old_
     with pytest.raises(StatePushError):
         push_state(repos.work, BRANCH, repos.db, "m")
     assert repos.remote_sha() == first
+
+
+class _HalfWriter:
+    """Wrap a binary file so a write stores half the bytes, then raises."""
+
+    def __init__(self, inner: BinaryIO, error: OSError) -> None:
+        self.inner = inner
+        self.error = error
+
+    def __enter__(self) -> "_HalfWriter":
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.inner.close()
+
+    def write(self, data: bytes) -> int:
+        self.inner.write(data[: len(data) // 2])
+        self.inner.flush()
+        raise self.error
+
+
+def _break_meta_write_midway(
+    monkeypatch: pytest.MonkeyPatch, error: OSError, seen: list[tuple[int, str]]
+) -> None:
+    real_fdopen = os.fdopen
+    real_mkstemp = tempfile.mkstemp
+
+    def recording(*a: object, **k: object) -> tuple[int, str]:
+        fd, name = real_mkstemp(*a, **k)  # type: ignore[call-overload]
+        if ".meta.json." in name:
+            seen.append((fd, name))
+        return fd, name
+
+    def fdopen(fd: int, mode: str = "r") -> BinaryIO | _HalfWriter:
+        handle = real_fdopen(fd, mode)
+        if seen and seen[-1][0] == fd:
+            return _HalfWriter(handle, error)  # type: ignore[arg-type]
+        return handle  # type: ignore[return-value]
+
+    monkeypatch.setattr(tempfile, "mkstemp", recording)
+    monkeypatch.setattr(os, "fdopen", fdopen)
+
+
+def test_push_meta_rewrite_failing_mid_write_keeps_old_meta_bytes_and_cleans_up(
+    repos: Repos, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real_sha_state(repos)
+    meta_before = repos.meta.read_bytes()
+    error = PermissionError("denied")
+    seen: list[tuple[int, str]] = []
+    _break_meta_write_midway(monkeypatch, error, seen)
+    with pytest.raises(StatePushError, match=r"pushed but not recorded") as raised:
+        push_state(repos.work, BRANCH, repos.db, "m")
+    sha = repos.remote_sha()
+    assert sha is not None and sha in str(raised.value)
+    assert raised.value.__cause__ is error
+    assert repos.meta.read_bytes() == meta_before
+    assert len(seen) == 1
+    fd, name = seen[0]
+    with pytest.raises(OSError):
+        os.fstat(fd)
+    assert not Path(name).exists()
+    assert sorted(p.name for p in repos.meta.parent.iterdir()) == ["meta.json", "nba_bot.sqlite3"]
+
+
+def test_pull_meta_write_failing_mid_write_leaves_no_meta_and_no_temp_file(
+    repos: Repos, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    error = PermissionError("denied")
+    seen: list[tuple[int, str]] = []
+    _break_meta_write_midway(monkeypatch, error, seen)
+    with pytest.raises(StatePullError) as raised:
+        pull_state(repos.work, BRANCH, repos.db)
+    assert raised.value.__cause__ is error
+    assert len(seen) == 1
+    with pytest.raises(OSError):
+        os.fstat(seen[0][0])
+    assert not repos.meta.exists()
+    assert list(repos.meta.parent.iterdir()) == []
