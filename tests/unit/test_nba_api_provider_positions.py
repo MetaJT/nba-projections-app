@@ -455,15 +455,26 @@ def test_past_season_index_and_log_cover_the_same_players() -> None:
         ("league_game_log_players_2023-24.json", "league_game_log_players.json"),
     ],
 )
-def test_hand_made_fixtures_are_labelled_and_listed_in_warnings(
-    name: str, shape_source: str
-) -> None:
+def test_hand_made_fixtures_are_labelled(name: str, shape_source: str) -> None:
     note = meta_note(name)
     assert note.startswith("HAND-MADE")
     assert "not captured" in note
     assert "7.3 item 3" in note
     assert shape_source in note
-    warnings = (ROOT / "docs" / "factory" / "warnings.md").read_text().splitlines()
-    rows = [line for line in warnings if line.split("|")[1:2] == [" projection-data/04 "]]
-    assert len(rows) == 1
-    assert name in rows[0]
+
+
+def test_warnings_has_a_projection_data_04_row_naming_all_three_fixtures() -> None:
+    paths = [
+        f"tests/fixtures/nba_api/{n}"
+        for n in (
+            "player_index.json",
+            "player_index_2023-24.json",
+            "league_game_log_players_2023-24.json",
+        )
+    ]
+    lines = (ROOT / "docs" / "factory" / "warnings.md").read_text().splitlines()
+    cells = [line.split("|") for line in lines]
+    matching = [
+        c for c in cells if c[1:2] == [" projection-data/04 "] and all(p in c[2] for p in paths)
+    ]
+    assert len(matching) >= 1
