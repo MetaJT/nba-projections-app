@@ -1,7 +1,7 @@
 # 07: `run_backfill`, `refresh_positions`, `Deps.position_provider`, and the `backfill` and `positions` commands
 
 **Feature:** projection-data
-**Status:** todo
+**Status:** merged
 
 ## Goal
 
