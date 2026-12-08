@@ -36,3 +36,4 @@ One entry per ticket, added by the orchestrator when the ticket closes.
 | test-cleanup/05-cli-and-ingest-tests | test-cleanup | yes | 0 | no | None |
 | test-cleanup/06-ship-attacker-tests | test-cleanup | yes | 0 | no | None |
 | test-cleanup/07-telemetry-checks-without-skips | test-cleanup | yes | 0 | no | Asked for this ticket (no skipped tests in CI) |
+| projection-data/01-cleanup-store-row-helpers | projection-data | no | 1 | no | Design and tickets pre-approved by Jordan (standing approval) |

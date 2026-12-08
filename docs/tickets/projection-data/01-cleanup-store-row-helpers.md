@@ -1,7 +1,7 @@
 # 01: Typed store row helpers and keyword `TeamSeasonStats`
 
 **Feature:** projection-data
-**Status:** todo
+**Status:** merged
 
 > **Cleanup ticket**, cut from these docs/factory/warnings.md rows, which are removed from
 > that file now: core/06 `nba_bot/storage/sqlite_store.py:29-46` untyped row helpers (seen 4
