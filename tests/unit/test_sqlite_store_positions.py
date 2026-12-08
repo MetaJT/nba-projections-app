@@ -1,5 +1,6 @@
 """Unit tests for migration 6, player positions and the league-wide log reads."""
 
+import hashlib
 import inspect
 import sqlite3
 from collections.abc import Callable, Sequence
@@ -104,13 +105,21 @@ def test_only_migration_six_creates_positions_table_and_index() -> None:
     assert {"player_positions", "idx_player_game_logs_season_date"} <= names
 
 
+# sha256 of each migration text on feature/projection-data before ticket 03
+# (`git show origin/feature/projection-data:nba_bot/storage/migrations.py`).
+_OLD_MIGRATION_HASHES = [
+    "7220835e45a82b1f1130b7c926da8848097b710b6e7d42a471b5d21baebc7871",
+    "ea74b457266e97099d294086701ac53711c758e4e79eb6b73f8e5a75570aa2b6",
+    "7408e49013af8264f37e4d4b87d0069fe56bb0623f6182bc99accff95c3789b1",
+    "e4d0881486f298b57db673fad8a44d32eda0cecdbedb6d56df975a0246acf07b",
+    "1ec74b5e9025022543f9e310ae7f70415fa4e7e52790ff1d26560a87871818d7",
+]
+
+
 def test_first_five_migrations_are_unchanged() -> None:
-    assert len(MIGRATIONS) >= 6
-    assert "CREATE TABLE teams" in MIGRATIONS[0]
-    assert "CREATE INDEX idx_posts_run_status ON posts (run_id, status);" in MIGRATIONS[4]
-    for script in MIGRATIONS[0:5]:
-        assert "player_positions" not in script
-        assert "idx_player_game_logs_season_date" not in script
+    assert [hashlib.sha256(m.encode()).hexdigest() for m in MIGRATIONS[0:5]] == (
+        _OLD_MIGRATION_HASHES
+    )
 
 
 def test_opens_a_version_five_database_and_upgrades_it(tmp_path: Path) -> None:

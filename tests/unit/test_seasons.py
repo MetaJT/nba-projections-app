@@ -52,7 +52,7 @@ def test_previous_seasons_newest_first(season: str, count: int, expected: list[s
 
 @pytest.mark.parametrize(
     "season",
-    ["", "2026", "2026-2027", "26-27", "2026_27", " 2026-27", "abcd-ef", "2026/27"],
+    ["", "2026", "2026-2027", "26-27", "2026_27", " 2026-27", "abcd-ef", "2026/27", "2026-27x"],
 )
 def test_previous_seasons_rejects_malformed_shape(season: str) -> None:
     with pytest.raises(ValueError, match=re.escape(repr(season))):
