@@ -3,6 +3,14 @@
 **Feature:** projection-data
 **Status:** todo
 
+> **Amended after pull request #42 for design revision R32** (4.3 parse rule 4): for a
+> `PERSON_ID` listed more than once, the first row with a readable position wins, not simply
+> the first row, and the skipped count counts players left with no readable row, not rows.
+> Changed: Scope item 2 and criteria 4, 5, 7 and 9 (9 only says "per distinct `PERSON_ID`"
+> instead of "per row"). No fixture requirement changed: the design asks for no duplicate-id
+> row in the fixtures, so criteria 5 and 7 build their own rows. Pull request #42 was built to the old
+> wording ("the first row wins even if unreadable") and goes back to the builder for this.
+
 > **The fixtures in this ticket are hand-made, not captured.** Design 6.2 says the
 > `player_index*.json` fixtures and the past-season game log are "captured with the probe".
 > No worker in this factory can reach stats.nba.com (builders and validators run where it is
@@ -51,10 +59,15 @@ Ownership:
      per design 4.3 "Parse rules" 1 to 4: result set `PlayerIndex`, columns `PERSON_ID` and
      `POSITION` by header name; split on `-`, strip and case-fold each part; `g`/`guard`,
      `f`/`forward`, `c`/`center` map to `G`, `F`, `C`; repeats dropped, source order kept;
-     empty or null text, or any part that does not map, gives `()`; a `()` row is skipped,
-     with one WARNING per call giving the count of skipped rows, logged only when that count
-     is above 0 (R31); a `PERSON_ID` listed twice
-     keeps the first row; a null or non-int `PERSON_ID` is malformed (`TypeError`).
+     empty or null text, or any part that does not map, gives `()`. Rows are read in
+     document order, and for each `PERSON_ID` the **first row whose position is readable**
+     (does not give `()`) wins (R32); rows for that id before it (unreadable) and after it
+     (readable or not) are dropped, and an id whose rows are all unreadable gives no
+     `PlayerPosition`. The output holds at most one `PlayerPosition` per id, in the order of
+     each id's winning row. One WARNING per call gives the skipped count, which counts
+     **player ids left with no readable row, once each**, not rows (a dropped duplicate row
+     of an id that has a winner is never counted); it is logged only when that count is
+     above 0 (R31). A null or non-int `PERSON_ID` is malformed (`TypeError`).
      `position_raw` is the source text as given; `season` is the argument.
 3. **`tests/fixtures/nba_api/player_index.json`** (hand-made). The raw response shape of
    nba_api 1.12.0's `PlayerIndex`: top-level `resource` `"playerindex"`, `parameters` with
@@ -116,25 +129,43 @@ Protocol:
 `parse_player_positions` (on the fixture or a copy of it):
 
 4. Given `player_index.json`, when `parse_player_positions(raw, "2026-27")` runs, then it
-   returns one `PlayerPosition` per row whose `POSITION` parses to a non-empty tuple, in row
-   order, each with `season == "2026-27"`, `position_raw` equal to the row's `POSITION`
-   text, and `groups == parse_position(position_raw)` computed by hand in the test for at
-   least the two-position and the word-form rows; the `""` and `null` rows are absent.
-5. Given `player_index.json` under `caplog`, when `parse_player_positions` runs, then
-   exactly one WARNING record is logged and its message contains the number of skipped rows
-   (at least 2: the `""` and `null` rows).
+   returns exactly one `PlayerPosition` for each distinct `PERSON_ID` that has at least one
+   row whose `POSITION` parses to a non-empty tuple, in the order of each id's winning row
+   (its first readable row), each with `season == "2026-27"`, `position_raw` equal to the
+   winning row's `POSITION` text, and `groups == parse_position(position_raw)` computed by
+   hand in the test for at least the two-position and the word-form rows; no id whose rows
+   are all `""` or `null` appears.
+5. Given rows, in this order, `(1, "")`, `(1, null)`, `(2, "C")`, `(3, "X")`,
+   `(4, "")`, `(4, "G")` in a copy of `player_index.json`'s shape, when
+   `parse_player_positions` runs under `caplog`, then exactly one WARNING record is logged
+   and its message contains the count `2` (ids 1 and 3 have no readable row; id 1 counts
+   once although it has two unreadable rows, and id 4 is not counted because its second
+   row wins), not `3` or `4` (counts of unreadable rows); and given `player_index.json`
+   itself, the WARNING's count equals the number of distinct `PERSON_ID`s with no readable
+   row, computed in the test from the fixture's rows.
 6. Given a copy of `player_index.json` whose `headers` (and every row's values) are put in a
    different column order, when `parse_player_positions` runs, then the result equals the
    result for the original file.
-7. Given a copy with one `PERSON_ID` repeated in a later row with a different `POSITION`,
-   when `parse_player_positions` runs, then that player appears once, with the first row's
-   position.
+7. Given copies of `player_index.json`'s shape holding only the rows listed, when
+   `parse_player_positions(raw, "2026-27")` runs under `caplog`, then:
+   (a) rows `(7, "")`, `(7, "F-C")` give exactly
+   `[PlayerPosition(7, "F-C", (F, C), "2026-27")]` and no WARNING record (skipped count
+   0: an unreadable row before the winner is dropped, not counted);
+   (b) rows `(7, "G")`, `(7, "F-C")` give exactly `[PlayerPosition(7, "G", (G,),
+   "2026-27")]` (when both are readable, the first still wins) and no WARNING record;
+   (c) rows `(7, "G")`, `(7, "")` give exactly `[PlayerPosition(7, "G", (G,), "2026-27")]`
+   and no WARNING record (an unreadable row after the winner is dropped, not counted);
+   (d) rows `(7, "")`, `(7, null)`, `(7, "X")` give `[]` and one WARNING record whose count
+   is `1`;
+   (e) rows `(5, "")`, `(6, "C")`, `(5, "F")`, `(8, "G")` give exactly the ids `[6, 5, 8]`
+   in that order (output order is each id's winning row: id 5 wins at the third row, after
+   id 6), with id 5 at `(F,)`, and no WARNING record.
 8. Given a copy with `rowSet` empty, when `parse_player_positions` runs under `caplog`,
    then it returns `[]`, raises nothing, and logs no WARNING record.
 9. Given a copy of `player_index.json` without its `""` and `null` rows and without any row
    whose `POSITION` parses to `()` (so nothing is skipped), when `parse_player_positions`
-   runs under `caplog`, then it returns one `PlayerPosition` per row and logs no WARNING
-   record (R31).
+   runs under `caplog`, then it returns one `PlayerPosition` per distinct `PERSON_ID` and
+   logs no WARNING record (R31).
 10. Given a copy (a) without a result set named `PlayerIndex`, (b) without the `POSITION`
    header, (c) with one `PERSON_ID` `null`, (d) with one `PERSON_ID` the string `"203999"`,
    when `parse_player_positions` runs, then (a) and (b) raise `KeyError` and (c) and (d)
