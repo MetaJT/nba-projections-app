@@ -284,14 +284,25 @@ PULL_FAILURES = [
 ]
 
 
-def inject(repos: StateRepos, monkeypatch: pytest.MonkeyPatch, which: str) -> PermissionError:
-    """Make exactly one filesystem call of `pull_state` raise PermissionError('denied')."""
+def inject(
+    repos: StateRepos, monkeypatch: pytest.MonkeyPatch, which: str
+) -> tuple[PermissionError, list[str]]:
+    """Make one filesystem call of `pull_state` raise PermissionError('denied').
+
+    Returns the error and a list that gains one item each time the failure fired, so a test
+    can prove the failure happened. The meta.json write is failed at `io.open`, which every
+    way of writing the file (in place or through a temporary file) goes through.
+    """
+    if which == "meta write":
+        return break_meta_rewrite(monkeypatch, "open")
     err = PermissionError("denied")
+    fired: list[str] = []
     db, meta = repos.db, repos.meta
 
     def guard(original: Callable[..., Any], hit: Callable[..., bool]) -> Callable[..., Any]:
         def wrapper(*args: Any, **kwargs: Any) -> Any:
             if hit(*args, **kwargs):
+                fired.append(which)
                 raise err
             return original(*args, **kwargs)
 
@@ -315,13 +326,9 @@ def inject(repos: StateRepos, monkeypatch: pytest.MonkeyPatch, which: str) -> Pe
         monkeypatch.setattr(
             Path, "read_bytes", guard(Path.read_bytes, lambda self, *a, **k: self == db)
         )
-    elif which == "meta write":
-        monkeypatch.setattr(
-            Path, "write_text", guard(Path.write_text, lambda self, *a, **k: self == meta)
-        )
     else:  # pragma: no cover
         raise AssertionError(which)
-    return err
+    return err, fired
 
 
 @pytest.mark.parametrize("which", PULL_FAILURES)
@@ -330,9 +337,10 @@ def test_criterion_9_each_filesystem_failure_in_pull_is_a_pull_error_caused_by_i
 ) -> None:
     if which != "meta write":
         seed(repos, V1)
-    err = inject(repos, monkeypatch, which)
+    err, fired = inject(repos, monkeypatch, which)
     with pytest.raises(StatePullError) as info:
         pull(repos)
+    assert fired
     assert info.value.__cause__ is err
 
 
@@ -344,9 +352,10 @@ def test_criterion_11_a_failed_pull_leaves_no_meta_json(
         seed(repos, V1)
     # A meta.json from an earlier pull is there before the call and must be gone after it.
     write_meta(repos, None, None)
-    inject(repos, monkeypatch, which)
+    _, fired = inject(repos, monkeypatch, which)
     with pytest.raises(StatePullError):
         pull(repos)
+    assert fired
     assert not repos.meta.exists()
 
 
@@ -355,10 +364,11 @@ def test_criterion_11_a_failing_meta_unlink_raises_before_any_git_call(
 ) -> None:
     seed(repos, V1)
     write_meta(repos, None, None)
-    inject(repos, monkeypatch, "meta unlink")
+    _, fired = inject(repos, monkeypatch, "meta unlink")
     repos.reset_log()
     with pytest.raises(StatePullError):
         pull(repos)
+    assert fired
     assert repos.calls() == []
 
 
@@ -377,9 +387,10 @@ def test_criterion_10_failure_after_mkstemp_closes_the_descriptor_and_removes_th
         return fd, name
 
     monkeypatch.setattr(tempfile, "mkstemp", recording)
-    inject(repos, monkeypatch, which)
+    _, fired = inject(repos, monkeypatch, which)
     with pytest.raises(StatePullError):
         pull(repos)
+    assert fired
     assert len(recorded) == 1
     fd, name = recorded[0]
     with pytest.raises(OSError):
@@ -616,3 +627,17 @@ def test_criterion_17_module_imports_no_sqlite_storage_or_provider() -> None:
     assert "sqlite3" not in imported
     assert [m for m in imported if m.startswith("nba_bot.storage")] == []
     assert [m for m in imported if "provider" in m] == []
+
+
+def test_criterion_9_database_replace_failure_keeps_the_cannot_write_message_and_the_old_bytes(
+    repos: StateRepos, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seed(repos, V1)
+    write_db(repos, b"previous bytes")
+    err, fired = inject(repos, monkeypatch, "replace")
+    with pytest.raises(StatePullError) as info:
+        pull(repos)
+    assert fired
+    assert str(info.value) == f"cannot write {repos.db}: denied"
+    assert info.value.__cause__ is err
+    assert repos.db.read_bytes() == b"previous bytes"
