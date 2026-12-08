@@ -1,7 +1,7 @@
 # 04: `PositionProvider`, `PlayerIndex` fetch and parse, and the hand-made position fixtures
 
 **Feature:** projection-data
-**Status:** todo
+**Status:** merged
 
 > **Amended after pull request #42 for design revision R32** (4.3 parse rule 4): for a
 > `PERSON_ID` listed more than once, the first row with a readable position wins, not simply

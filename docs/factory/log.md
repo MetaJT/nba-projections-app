@@ -39,3 +39,4 @@ One entry per ticket, added by the orchestrator when the ticket closes.
 | projection-data/01-cleanup-store-row-helpers | projection-data | no | 1 | no | Design and tickets pre-approved by Jordan (standing approval) |
 | projection-data/02-cleanup-request-spacing-and-probe-errors | projection-data | yes | 0 | no | None |
 | projection-data/03-store-positions-and-league-reads | projection-data | no | 2 | no | None. The TPM amended the ticket twice for gaps the builder and validator found |
+| projection-data/04-position-provider-and-fixtures | projection-data | no | 2 | no | None. Round 1 was a design change (R32) the architect made after validation; round 2 was the reviewer |
