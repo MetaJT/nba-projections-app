@@ -13,7 +13,8 @@ with the per-resource failure rule `run_ingest` already follows.
 
 Design references: sections 2.2, 2.3 (backfill run), 3.2 (`fetch_log` resources
 `game_logs:{season}` and `positions:{season}`; `player_positions` season rule), 4.6
-(`BackfillSummary`, `run_backfill`, `refresh_positions`, "`run_backfill` rules" 1 to 6,
+(`BackfillSummary`, `run_backfill`, `refresh_positions`, "`run_backfill` rules" 1 to 7 (R29),
+"Command output",
 "`refresh_positions` rules", R23 rule 4 for the failure rule, `DEFAULT_MAX_AGE`), 4.10
 (`Deps.position_provider`, `build_deps`, the two commands, exit codes), D26, D27.
 
@@ -40,8 +41,11 @@ Ownership:
    `get_player_positions(s)`, `upsert_player_positions(items, at=now)`, `mark_fetched`).
    A `ProviderError` is logged at ERROR naming the resource, that resource is not marked,
    the next is attempted, and the first error caught (the same object) is re-raised at the
-   end; a `StoreError` stops at once. `logs` and `positions` count the items the providers
-   returned; `skipped` names the skipped resources in the order they were met;
+   end; a `StoreError` stops at once. `seasons` is every past season the run covered,
+   oldest first, whether fetched or skipped: always
+   `tuple(reversed(previous_seasons(season, config.backfill_past_seasons)))` (R29).
+   `logs` and `positions` count the items the providers returned; `skipped` names the
+   skipped resources in the order they were met;
    `players_without_position` is the number of distinct `player_id`s with `minutes > 0` in
    `store.league_logs_before(s, date.max)` over the past seasons that have no row in
    `store.player_positions()`, logged at WARNING when above 0. It never touches the current
@@ -59,8 +63,10 @@ Ownership:
    stderr line `config error: no position provider` and returns 2 without calling a job.
    `StoreError` and `ProviderError` follow the existing job rules (one `store error: ...` or
    `provider error: ...` stderr line, newlines replaced, exit 1, no traceback). On success
-   each logs one INFO record with its result (backfill: the five summary values; positions:
-   the item count) and returns 0. The store `main` opened is closed before it returns.
+   each logs exactly one INFO record with its result (design 4.6 "Command output":
+   `backfill` the summary's `seasons`, `skipped`, `logs`, `positions` and
+   `players_without_position`; `positions` the season and the item count, 0 when skipped)
+   and returns 0. The store `main` opened is closed before it returns.
    `publisher_factory` is not added (feature 6).
 
 ## Out of scope
@@ -69,8 +75,6 @@ Ownership:
   step (feature 7).
 - Running `ingest` inside `run_backfill` or the `backfill` command (design rule 6: only the
   workflow runs `ingest` first).
-- What `BackfillSummary.seasons` holds when a run skips every resource of a season (README
-  question Q6); criterion 1 checks it only on a run that skips nothing.
 - Any change to `run_ingest` (R23 stays as built, D27).
 
 ## Acceptance criteria
@@ -91,16 +95,19 @@ for `"2023-24"` positions and `player_index.json` for the others):
    they returned; every log reads back through `game_logs(game_id)`; and `last_fetched` of
    each of the three `game_logs:` and four `positions:` resources equals the clock time.
 2. Given the store after criterion 1, when `run_backfill(..., force=False)` runs again, then
-   no provider method was called, and the summary has `skipped` equal to the seven resource
-   names in order (`game_logs:2023-24`, `game_logs:2024-25`, `game_logs:2025-26`,
-   `positions:2023-24`, `positions:2024-25`, `positions:2025-26`, `positions:2026-27`),
-   `logs == 0` and `positions == 0`.
+   no provider method was called, and the summary has `seasons` exactly
+   `("2023-24", "2024-25", "2025-26")` (every covered season is listed even though all were
+   skipped, R29), `skipped` exactly the seven resource names in order
+   (`game_logs:2023-24`, `game_logs:2024-25`, `game_logs:2025-26`, `positions:2023-24`,
+   `positions:2024-25`, `positions:2025-26`, `positions:2026-27`), `logs == 0` and
+   `positions == 0`.
 3. Given the store after criterion 1 and the clock advanced one day, when
    `run_backfill(..., force=True)` runs, then all three log calls and all four position
    calls are made again and every `last_fetched` equals the new clock time.
 4. Given a store where only `game_logs:2024-25` is marked, when `run_backfill(...,
-   force=False)` runs, then logs are requested for `"2023-24"` and `"2025-26"` only and
-   `skipped` contains `game_logs:2024-25` and no other `game_logs:` resource.
+   force=False)` runs, then logs are requested for `"2023-24"` and `"2025-26"` only,
+   `skipped == ("game_logs:2024-25",)`, and `seasons` is still exactly
+   `("2023-24", "2024-25", "2025-26")`.
 5. Given `get_player_game_logs("2024-25", ...)` raising a `ProviderError` and
    `get_player_positions("2025-26")` raising a second, distinct `ProviderError`, when
    `run_backfill` runs on an empty store under `caplog`, then it raises the first one (`is`
@@ -143,11 +150,13 @@ CLI (`main` with injected `Deps`: fakes, a temp-file `SqliteStore`, a `FixedCloc
 
 14. Given injected `Deps` with a position provider, when `main(["backfill"], deps)` runs,
     then it returns 0, `run_backfill` ran with `force=False`, `load_config` was not called,
-    and one INFO record holds the summary's `seasons`, `logs`, `positions` and
-    `players_without_position` values; and `main(["backfill", "--force"], deps)` runs it with
+    and exactly one INFO record from the command holds the summary's `seasons`, `skipped`,
+    `logs`, `positions` and `players_without_position` values (a rerun's record names the
+    skipped resources, for example `game_logs:2023-24`); and `main(["backfill", "--force"], deps)` runs it with
     `force=True`.
 15. Given injected `Deps`, when `main(["positions"], deps)` runs twice 1 hour apart, then
-    both return 0 and the provider was called once; and `main(["positions", "--force"],
+    both return 0, the provider was called once, and each run logs exactly one INFO record
+    from the command holding the season `2026-27` and the item count (0 on the second run); and `main(["positions", "--force"],
     deps)` 1 hour later calls it again.
 16. Given injected `Deps` with `position_provider=None`, when `main(["backfill"], deps)` or
     `main(["positions"], deps)` runs, then it returns 2, stderr is exactly

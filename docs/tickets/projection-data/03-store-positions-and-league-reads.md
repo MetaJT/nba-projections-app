@@ -58,10 +58,10 @@ Product changes (all additive; migrations 1 to 5 are not edited):
    `CENTER = "C"`) and frozen `PlayerPosition(player_id: int, position_raw: str,
    groups: tuple[PositionGroup, ...], season: str)`. No existing type changes.
 3. **`nba_bot/seasons.py`:** `previous_seasons(season: str, count: int) -> list[str]`, newest
-   first, each in the `"YYYY-YY"` form `season_for` produces; a malformed season string
-   raises `ValueError` (design 4.2). The design does not define "malformed" beyond that, nor
-   a negative `count` (README question Q1); criterion 5 uses only inputs that are not in the
-   `"YYYY-YY"` form at all.
+   first, per design 4.2 and R24: a season string is well formed only if it matches
+   `^\d{4}-\d{2}$` and its second part equals `(first + 1) % 100` written with two digits;
+   any other string raises `ValueError` naming the string. A negative `count` raises
+   `ValueError`; `0` returns `[]`. Both checks run before anything is computed.
 4. **`nba_bot/storage/base.py`:** add the five feature 4 methods of design 4.4 "Store
    additions" to `Store`, with the exact signatures shown there:
    `upsert_player_positions(positions, at) -> None`,
@@ -112,12 +112,21 @@ Domain and seasons:
 4. Given `previous_seasons`, when called, then `("2026-27", 3)` returns exactly
    `["2025-26", "2024-25", "2023-24"]`; `("2026-27", 1)` returns `["2025-26"]`;
    `("2026-27", 0)` returns `[]`; and `("2000-01", 2)` returns `["1999-00", "1998-99"]`.
-5. Given `previous_seasons`, when called with `""`, `"2026"`, `"2026-2027"`, `"abcd-ef"` or
-   `"2026/27"` and count 1, then each raises `ValueError`.
+5. Given `previous_seasons`, when called with count 1 and each of `""`, `"2026"`,
+   `"2026-2027"`, `"26-27"`, `"2026_27"`, `" 2026-27"`, `"abcd-ef"` and `"2026/27"`, then each
+   raises `ValueError` whose message contains the string as passed (its `repr` or the text
+   itself).
+6. Given `previous_seasons`, when called with the well-shaped but invalid seasons
+   `"2026-28"`, `"2026-26"` and `"1999-01"` and count 1, then each raises `ValueError`
+   naming the string; and `("1999-00", 1)` returns `["1998-99"]` (the `% 100` rule accepts
+   the century wrap).
+7. Given `previous_seasons`, when called with `("2026-27", -1)`, then it raises
+   `ValueError`; and when called with `("2026-28", 0)`, it raises `ValueError` (the season
+   is checked even when the count is 0).
 
 `upsert_player_positions` and `player_positions` (FixedClock-style aware `at` values):
 
-6. Given an empty store, when `upsert_player_positions([PlayerPosition(203999, "C", (C,),
+8. Given an empty store, when `upsert_player_positions([PlayerPosition(203999, "C", (C,),
    "2026-27"), PlayerPosition(1628369, "F-G", (F, G), "2026-27")], at)` runs, then the raw
    `player_positions` rows hold `groups` `"C"` and `"F,G"`, `position_raw` `"C"` and
    `"F-G"`, `season` `"2026-27"`, and `updated_at` equal to `at` as UTC ISO text (for
@@ -125,65 +134,65 @@ Domain and seasons:
    `{203999: PlayerPosition(203999, "C", (PositionGroup.CENTER,), "2026-27"),
    1628369: PlayerPosition(1628369, "F-G", (PositionGroup.FORWARD, PositionGroup.GUARD),
    "2026-27")}`, with `groups` in stored order and each element a `PositionGroup`.
-7. Given a stored row for player 1 with season `"2025-26"` and groups `(G,)`, when
+9. Given a stored row for player 1 with season `"2025-26"` and groups `(G,)`, when
    `upsert_player_positions` runs with player 1 at season `"2023-24"` and groups `(F,)`,
    then `player_positions()[1]` is still the `"2025-26"` `(G,)` row and its `updated_at` is
    unchanged; and when it runs with season `"2025-26"` and groups `(F,)`, then the row is
    replaced (`(F,)`, the new `updated_at`); and when it runs with season `"2026-27"` and
    groups `(C,)`, the row is replaced again.
-8. Given one call whose positions are oldest first for the same player (`"2023-24"` then
+10. Given one call whose positions are oldest first for the same player (`"2023-24"` then
    `"2026-27"`) and a second call in the opposite order on a fresh store, when each runs,
    then both stores end with the `"2026-27"` row for that player.
-9. Given a call whose second position has `groups == ()`, when `upsert_player_positions`
+11. Given a call whose second position has `groups == ()`, when `upsert_player_positions`
    runs, then it raises `ValueError` and no row is written (the first position is not stored
    either); and given a naive `at`, then it raises `ValueError` naming `at` and no row is
    written.
-10. Given a call with three positions where the third has `position_raw=None` (a NOT NULL
+12. Given a call with three positions where the third has `position_raw=None` (a NOT NULL
     failure), when `upsert_player_positions` runs, then it raises `StoreError` (not
     `sqlite3.IntegrityError`) whose `__cause__` is a `sqlite3.Error`, and
     `player_positions()` returns `{}` (one transaction per call).
-11. Given an empty store, when `player_positions()` runs, then it returns `{}`.
+13. Given an empty store, when `player_positions()` runs, then it returns `{}`.
 
 League-wide reads (logs saved with `upsert_player_game_logs`, spanning two seasons, three
 dates, two games on one date, two teams per game, and one log with `minutes == 0.0`):
 
-12. Given those logs, when `league_logs_before("2026-27", date(2026, 11, 20))` runs, then it
+14. Given those logs, when `league_logs_before("2026-27", date(2026, 11, 20))` runs, then it
     returns exactly the `"2026-27"` logs with `game_date < 2026-11-20` (none from
     `"2025-26"`, none dated 2026-11-20), ordered by `game_date`, then `game_id`, then
     `player_id`, ascending, including the `minutes == 0.0` log; and
     `league_logs_before("2026-27", date.max)` returns every `"2026-27"` log.
-13. Given those logs, when `team_logs_before(team_id, "2026-27", date(2026, 11, 20))` runs,
+15. Given those logs, when `team_logs_before(team_id, "2026-27", date(2026, 11, 20))` runs,
     then it returns exactly that team's `"2026-27"` logs dated before 2026-11-20 (no
     opponent's logs), ordered by `game_date` descending, then `game_id` descending, then
     `player_id` ascending.
-14. Given those logs, when `game_logs(game_id)` runs, then it returns exactly that game's
+16. Given those logs, when `game_logs(game_id)` runs, then it returns exactly that game's
     logs, both teams, ordered by `team_id`, then `player_id`, ascending; and
     `game_logs("0029999999")` returns `[]`.
-15. Given a closed `SqliteStore`, when any of the five new methods is called, then it raises
+17. Given a closed `SqliteStore`, when any of the five new methods is called, then it raises
     `StoreError` whose `__cause__` is a `sqlite3.Error` (the `_store_errors` rule), not a raw
     `sqlite3` exception.
 
 Protocol and tests:
 
-16. Given `nba_bot.storage.base.Store`, when `inspect.signature` and `typing.get_type_hints`
+18. Given `nba_bot.storage.base.Store`, when `inspect.signature` and `typing.get_type_hints`
     are read for the five new methods, then each parameter list and annotation equals design
     4.4 "Store additions" exactly (for example `league_logs_before(self, season: str,
     before: date) -> list[PlayerGameLog]`); `SqliteStore`'s signatures are the same; and
     `s: Store = SqliteStore(":memory:")` passes `mypy --strict`.
-17. Given `tests/functional/test_store_results_queries_criteria.py` and
+19. Given `tests/functional/test_store_results_queries_criteria.py` and
     `tests/unit/test_sqlite_store_results_queries.py`, when their source is read, then
     neither opens `docs/design/` nor calls `eval`, and each holds a literal table of all 34
     `Store` methods with their signatures; and given a temporary copy of `Store` with one
     parameter annotation changed (for example `before: str` in `league_logs_before`), the
     criterion 11 check fails (the validator shows this fail check in its report).
-18. Given a scratch copy of the branch (never committed) in which `Store` and `SqliteStore`
+20. Given a scratch copy of the branch (never committed) in which `Store` and `SqliteStore`
     gain one more dummy method and `MIGRATIONS` gains a migration 7 that creates one dummy
     table, when the full suite runs on that copy, then every test passes (so no test pins
     an exact count or set of `Store` members or tables, or a literal latest
     `user_version`); the validator reports this run. A test that checks an old version
     inside a migration-upgrade test (for example `[(4,)]` after applying four migrations)
     is unaffected and allowed.
-19. Given the full test suite, when `ruff check .`, `ruff format --check .`, `mypy` and
+21. Given the full test suite, when `ruff check .`, `ruff format --check .`, `mypy` and
     `pytest` run, then all pass and coverage stays at or above 80%.
 
 ## Dependencies

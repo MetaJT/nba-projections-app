@@ -52,7 +52,8 @@ Ownership:
      `POSITION` by header name; split on `-`, strip and case-fold each part; `g`/`guard`,
      `f`/`forward`, `c`/`center` map to `G`, `F`, `C`; repeats dropped, source order kept;
      empty or null text, or any part that does not map, gives `()`; a `()` row is skipped,
-     with one WARNING per call giving the count of skipped rows; a `PERSON_ID` listed twice
+     with one WARNING per call giving the count of skipped rows, logged only when that count
+     is above 0 (R31); a `PERSON_ID` listed twice
      keeps the first row; a null or non-int `PERSON_ID` is malformed (`TypeError`).
      `position_raw` is the source text as given; `season` is the argument.
 3. **`tests/fixtures/nba_api/player_index.json`** (hand-made). The raw response shape of
@@ -91,8 +92,6 @@ Ownership:
 - Storing positions, the backfill and the `positions` command (tickets 03 and 07).
 - `CommonTeamRoster` (the design's fallback; choosing it sends this ticket back to the TPM).
 - Any change to `StatsProvider`, `parse_player_game_logs` or the existing fixtures.
-- Whether the skipped-rows WARNING is logged when no row was skipped (README question Q8).
-  Criterion 5 checks only a call that skips rows.
 
 ## Acceptance criteria
 
@@ -130,9 +129,13 @@ Protocol:
 7. Given a copy with one `PERSON_ID` repeated in a later row with a different `POSITION`,
    when `parse_player_positions` runs, then that player appears once, with the first row's
    position.
-8. Given a copy with `rowSet` empty, when `parse_player_positions` runs, then it returns
-   `[]` and raises nothing.
-9. Given a copy (a) without a result set named `PlayerIndex`, (b) without the `POSITION`
+8. Given a copy with `rowSet` empty, when `parse_player_positions` runs under `caplog`,
+   then it returns `[]`, raises nothing, and logs no WARNING record.
+9. Given a copy of `player_index.json` without its `""` and `null` rows and without any row
+   whose `POSITION` parses to `()` (so nothing is skipped), when `parse_player_positions`
+   runs under `caplog`, then it returns one `PlayerPosition` per row and logs no WARNING
+   record (R31).
+10. Given a copy (a) without a result set named `PlayerIndex`, (b) without the `POSITION`
    header, (c) with one `PERSON_ID` `null`, (d) with one `PERSON_ID` the string `"203999"`,
    when `parse_player_positions` runs, then (a) and (b) raise `KeyError` and (c) and (d)
    raise `TypeError`.
@@ -140,34 +143,34 @@ Protocol:
 `fetch_player_positions` and `get_player_positions` (`PlayerIndex` in the module replaced by a
 recording fake; a recording `sleep`):
 
-10. Given a provider with `timeout_s=12.5`, when `fetch_player_positions("2023-24")` runs,
+11. Given a provider with `timeout_s=12.5`, when `fetch_player_positions("2023-24")` runs,
     then the fake was constructed exactly once with `season="2023-24"`, `league_id="00"` and
     `timeout=12.5`, and the method returns the fake's `get_dict()` value unchanged.
-11. Given a fake that raises `requests.exceptions.ConnectionError` twice and then returns
+12. Given a fake that raises `requests.exceptions.ConnectionError` twice and then returns
     the fixture, when `get_player_positions("2026-27")` runs with the default `RetryPolicy`,
     then the fake was constructed 3 times, the backoff sleeps were `[2.0, 4.0]`, and the
     result equals `parse_player_positions(fixture, "2026-27")`.
-12. Given a provider that has just run `get_players` (fake `CommonAllPlayers`), when
+13. Given a provider that has just run `get_players` (fake `CommonAllPlayers`), when
     `get_player_positions` runs immediately after, then one spacing sleep greater than 0 and
     at most `min_interval_s` is recorded before the `PlayerIndex` fake is constructed.
-13. Given fakes returning each of the four malformed copies of criterion 9, when
+14. Given fakes returning each of the four malformed copies of criterion 10, when
     `get_player_positions` runs, then it raises `ProviderError` whose message starts with
     `get_player_positions: malformed response:` and whose `__cause__` is the `KeyError` or
     `TypeError`, the fake was constructed exactly once, and no backoff sleep was recorded.
 
 Fixtures:
 
-14. Given `player_index.json` and `player_index_2023-24.json`, when they are loaded, then each
+15. Given `player_index.json` and `player_index_2023-24.json`, when they are loaded, then each
     has exactly one result set, named `PlayerIndex`, whose `headers` equal
     `PlayerIndex.expected_data["PlayerIndex"]` from the installed nba_api; every row has as
     many values as there are headers; and `parameters["Season"]` is `"2026-27"` and
     `"2023-24"` respectively.
-15. Given `player_index.json`, when its `PERSON_ID`s are collected, then they include the six
+16. Given `player_index.json`, when its `PERSON_ID`s are collected, then they include the six
     tracked player ids of `config/bot.toml` and every `PLAYER_ID` of
     `league_game_log_players.json`; and at least one row's `POSITION` parses to two groups,
     one is a word form (contains `Guard`, `Forward` or `Center`), one is `""` and one is
     `null`.
-16. Given `league_game_log_players_2023-24.json`, when it is loaded, then its result set
+17. Given `league_game_log_players_2023-24.json`, when it is loaded, then its result set
     `headers` equal those of `league_game_log_players.json` exactly; it holds 2 or 3 distinct
     `GAME_ID`s, each starting `00223`, each with rows for both teams; each game has a row for
     at least one tracked player; and
@@ -175,24 +178,24 @@ Fixtures:
     parse_teams(static_teams.get_teams())})` returns one log per row (no row skipped, no
     `ProviderError`), each with `season == "2023-24"` and a `game_date` between 2023-10-24
     and 2024-04-14.
-17. Given `player_index_2023-24.json` and `league_game_log_players_2023-24.json`, when their
+18. Given `player_index_2023-24.json` and `league_game_log_players_2023-24.json`, when their
     player ids are compared, then the set of `PERSON_ID`s equals the set of `PLAYER_ID`s.
-18. Given each of the three new fixtures, when its `meta` is read, then `meta` has exactly
+19. Given each of the three new fixtures, when its `meta` is read, then `meta` has exactly
     the key `note`, the note starts with `HAND-MADE`, contains `not captured`, contains
     `7.3 item 3`, and names its shape source (`PlayerIndex.expected_data` for the two
     `player_index` files, `league_game_log_players.json` for the past-season log); and
     docs/factory/warnings.md has a row whose ticket column is `projection-data/04` and whose
     file column names all three fixtures.
-19. Given `nba_bot/`, when every module is scanned for imports, then only
+20. Given `nba_bot/`, when every module is scanned for imports, then only
     `nba_bot/providers/nba_api_provider.py` imports `nba_api` (the existing rule still holds
     with `PlayerIndex` added).
-20. Given the full test suite, when `ruff check .`, `ruff format --check .`, `mypy` and
+21. Given the full test suite, when `ruff check .`, `ruff format --check .`, `mypy` and
     `pytest` run, then all pass and coverage stays at or above 80%.
 
 ## Dependencies
 
 03 (`PositionGroup`, `PlayerPosition`); 02 (spacing from the end of the last call, which
-criterion 12 relies on).
+criterion 13 relies on).
 
 ## Files likely touched
 

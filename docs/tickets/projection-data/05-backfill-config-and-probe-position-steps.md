@@ -16,7 +16,8 @@ prints what Jordan needs to judge the source.
 
 ## Scope
 
-Design references: sections 3.3 (`[backfill]`, its validation rule), 4.3 "Probe", 4.10
+Design references: sections 3.3 (`[backfill]`, its validation rule), 4.3 "Probe" and
+"Probe details" (R25), 4.10
 (`probe`), 4.11 (`BotConfig.backfill_past_seasons`, rule 4), 6.2, 7.3 item 3.
 
 This ticket moves the config key from the design's suggested ticket 4 to here, because the
@@ -61,23 +62,23 @@ Ownership:
      `fetch_player_positions(oldest)`, saved as `nba_api/player_index_<oldest>.json` (for
      example `nba_api/player_index_2023-24.json`).
    Each step's label is `get_player_positions(<season>)` (used in its output line and in a
-   `probe failed:` line). Each prints exactly one stdout line in this form (the design asks
-   for the row count, the fields, the distinct `POSITION` texts with counts, and how many
-   rows parse to `()`; the exact form is the TPM's, so it can be checked):
+   `probe failed:` line). Each prints exactly one stdout line in this form (design 4.3
+   "Probe details"):
    `get_player_positions(<season>): <n> rows; fields: player_id, position_raw, groups, season; positions: <text>=<count>, ...; unparsed: <k>`
    where `<n>` is `len(parse_player_positions(raw, s))`; the `positions` list holds every
    distinct raw `POSITION` value of the `PlayerIndex` result set, each written with
    `json.dumps` (so `"F-C"`, `""` and `null`), ordered by count descending, then by that
    written text ascending; and `<k>` is the number of rows whose `POSITION` parses to `()`
    (null counted as unparsed).
+   With `backfill_past_seasons = 0` the oldest-season step does not run (R25): no line, no
+   `probe failed:` line, no saved file, and no effect on the exit code; the probe prints the
+   other seven lines.
 4. **README.md "Probe" section:** one sentence saying probe also lists the position texts it
    sees for the current and the oldest backfill season.
 
 ## Out of scope
 
 - `probe.yml` (unchanged: it runs `python -m nba_bot probe` with no `--save-dir`).
-- What probe does when `backfill_past_seasons` is 0, so there is no oldest past season
-  (README question Q2). No criterion covers it; config/bot.toml holds 3.
 - The backfill and positions jobs and commands (ticket 07).
 - `BotConfig.benchmark_models` and `full` (feature 5).
 
@@ -129,16 +130,23 @@ Probe (`main(["probe", ...])` with every fetch faked, a `FixedClock` at
     when `main(["probe"])` runs, then it returns 1, stderr is exactly the one line
     `probe failed: get_player_positions(2023-24): blocked`, stdout has the other seven
     lines, and `get_statuses` still ran.
-12. Given `parse_player_positions` monkeypatched in `nba_bot.cli` to raise
+12. Given a copy of the committed config with `past_seasons = 0` and every fetch faked, when
+    `main(["probe", "--save-dir", tmp])` runs, then it returns 0; stdout has exactly seven
+    lines, which are criterion 6's lines in the same order without the
+    `get_player_positions(2023-24):` line (the only `get_player_positions(` line is the
+    `2026-27` one); `fetch_player_positions` was called exactly once, with `"2026-27"`; stderr
+    is empty; and exactly seven files are written, with no
+    `nba_api/player_index_<season>.json` among them.
+13. Given `parse_player_positions` monkeypatched in `nba_bot.cli` to raise
     `KeyError("PlayerIndex")`, when `main(["probe"])` runs, then stderr has two lines,
     `probe failed: get_player_positions(2026-27): KeyError: 'PlayerIndex'` and the same for
     `2023-24` (ticket 02's line form), and the exit code is 1.
-13. Given `BOT_DB_PATH` pointing into a missing directory, when `main(["probe"])` runs with
+14. Given `BOT_DB_PATH` pointing into a missing directory, when `main(["probe"])` runs with
     the fakes, then it returns 0 and the directory is still missing (probe still opens no
     store).
-14. Given `README.md`, when its `## Probe` section is read, then it mentions
+15. Given `README.md`, when its `## Probe` section is read, then it mentions
     `position` texts and the oldest backfill season.
-15. Given the full test suite, when `ruff check .`, `ruff format --check .`, `mypy` and
+16. Given the full test suite, when `ruff check .`, `ruff format --check .`, `mypy` and
     `pytest` run, then all pass and coverage stays at or above 80%.
 
 ## Dependencies
