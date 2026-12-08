@@ -45,6 +45,13 @@ Ownership:
     subset check (the three indexes it names must be present).
   - `tests/e2e/test_core_feature.py` `test_migrations_run_from_empty_and_reopen_is_idempotent`:
     the literal `5` becomes `len(MIGRATIONS)`.
+  - `tests/functional/test_cleanup_store_errors_criteria.py`
+    `test_criterion_12_every_public_method_wraps_sqlite_errors`: its `calls` table (one
+    call per method on a store whose connection was closed) gains one entry for each of the
+    five new methods. Its check that every public `Store` method has an entry
+    (`protocol <= set(calls) | {"close"}`) stays as it is: that test is meant to fail when
+    a method is left out, so it is not turned into a subset check of a fixed list. (Added
+    after the builder's pull request #41 found it red; the ticket first missed it.)
   The builder does not edit these files; `ci` on the pull request is judged after the
   validator's push.
 
@@ -171,28 +178,42 @@ dates, two games on one date, two teams per game, and one log with `minutes == 0
 17. Given a closed `SqliteStore`, when any of the five new methods is called, then it raises
     `StoreError` whose `__cause__` is a `sqlite3.Error` (the `_store_errors` rule), not a raw
     `sqlite3` exception.
+18. Given `tests/functional/test_cleanup_store_errors_criteria.py`
+    `test_criterion_12_every_public_method_wraps_sqlite_errors`, when it runs on this branch,
+    then its `calls` table has an entry for each of `upsert_player_positions`,
+    `player_positions`, `league_logs_before`, `team_logs_before` and `game_logs`, each
+    calling the method with arguments of the design 4.4 types (for example
+    `upsert_player_positions([PlayerPosition(1, "C", (PositionGroup.CENTER,), "2026-27")],
+    AT)`); each of the five raises `StoreError` whose `__cause__` is a `sqlite3.Error` and
+    whose message starts with `<method name>: `; the test still asserts that every public
+    method of `Store` except `close` is a key of `calls`; and the test passes. Fail checks
+    the validator reports: with one of the five entries removed from `calls`, the test
+    fails naming that method; and with `_store_errors` removed from one of the five methods
+    in `sqlite_store.py`, the test fails for that method.
 
 Protocol and tests:
 
-18. Given `nba_bot.storage.base.Store`, when `inspect.signature` and `typing.get_type_hints`
+19. Given `nba_bot.storage.base.Store`, when `inspect.signature` and `typing.get_type_hints`
     are read for the five new methods, then each parameter list and annotation equals design
     4.4 "Store additions" exactly (for example `league_logs_before(self, season: str,
     before: date) -> list[PlayerGameLog]`); `SqliteStore`'s signatures are the same; and
     `s: Store = SqliteStore(":memory:")` passes `mypy --strict`.
-19. Given `tests/functional/test_store_results_queries_criteria.py` and
+20. Given `tests/functional/test_store_results_queries_criteria.py` and
     `tests/unit/test_sqlite_store_results_queries.py`, when their source is read, then
     neither opens `docs/design/` nor calls `eval`, and each holds a literal table of all 34
     `Store` methods with their signatures; and given a temporary copy of `Store` with one
     parameter annotation changed (for example `before: str` in `league_logs_before`), the
     criterion 11 check fails (the validator shows this fail check in its report).
-20. Given a scratch copy of the branch (never committed) in which `Store` and `SqliteStore`
+21. Given a scratch copy of the branch (never committed) in which `Store` and `SqliteStore`
     gain one more dummy method and `MIGRATIONS` gains a migration 7 that creates one dummy
-    table, when the full suite runs on that copy, then every test passes (so no test pins
-    an exact count or set of `Store` members or tables, or a literal latest
-    `user_version`); the validator reports this run. A test that checks an old version
-    inside a migration-upgrade test (for example `[(4,)]` after applying four migrations)
-    is unaffected and allowed.
-21. Given the full test suite, when `ruff check .`, `ruff format --check .`, `mypy` and
+    table, when the full suite runs on that copy, then every test passes except
+    `test_criterion_12_every_public_method_wraps_sqlite_errors`, which fails naming the
+    dummy method (it is meant to: criterion 18 keeps it exact, so a new method must get an
+    entry there); so no other test pins an exact count or set of `Store` members or
+    tables, or a literal latest `user_version`. The validator reports this run. A test that
+    checks an old version inside a migration-upgrade test (for example `[(4,)]` after
+    applying four migrations) is unaffected and allowed.
+22. Given the full test suite, when `ruff check .`, `ruff format --check .`, `mypy` and
     `pytest` run, then all pass and coverage stays at or above 80%.
 
 ## Dependencies
@@ -207,7 +228,8 @@ Protocol and tests:
   `tests/unit/test_domain.py`, `tests/unit/test_sqlite_store_results_queries.py`
 - Validator: `tests/functional/test_store_positions_criteria.py` (new),
   `tests/functional/test_store_results_queries_criteria.py`,
-  `tests/functional/test_store_games_logs_criteria.py`, `tests/e2e/test_core_feature.py`
+  `tests/functional/test_store_games_logs_criteria.py`, `tests/e2e/test_core_feature.py`,
+  `tests/functional/test_cleanup_store_errors_criteria.py`
 
 ## Blast radius
 
@@ -215,7 +237,7 @@ Migration 6 runs on the live `bot-data` database the first time any command open
 this feature reaches `main`; a migration that fails leaves every scheduled run unable to open
 the store (R15: `StoreError`, exit 1). A wrong season rule on `upsert_player_positions` lets a
 past-season backfill overwrite current positions. A wrong sort order in the three readers
-silently changes the full model's inputs in feature 5. The test rewrite touches four existing
+silently changes the full model's inputs in feature 5. The test rewrite touches five existing
 test files across both owners.
 
 ## Effort
