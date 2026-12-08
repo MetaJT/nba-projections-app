@@ -1,7 +1,7 @@
 # 05: `[backfill] past_seasons` in config, and the probe's two position steps
 
 **Feature:** projection-data
-**Status:** todo
+**Status:** merged
 
 > After this ticket merges into `feature/projection-data`, the probe can check the position
 > source. **Jordan runs it then** (see the README, "Steps that need Jordan"): it settles
