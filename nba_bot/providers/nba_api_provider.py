@@ -66,8 +66,8 @@ def parse_teams(raw: Sequence[Mapping[str, Any]]) -> list[Team]:
     return [
         Team(
             team_id=_as_int(t["id"], "team id"),
-            abbr=str(t["abbreviation"]),
-            name=str(t["full_name"]),
+            abbr=_as_str(t["abbreviation"], "abbreviation"),
+            name=_as_str(t["full_name"], "full_name"),
         )
         for t in raw
     ]
@@ -305,19 +305,21 @@ class NbaApiStatsProvider:
         self.min_interval_s = min_interval_s
         self.retry = retry
         self.sleep = sleep
-        self._last_fetch_start: float | None = None
+        self._last_fetch_end: float | None = None
 
     def _space_requests(self) -> None:
-        now = time.monotonic()
-        if self._last_fetch_start is not None:
-            wait = self.min_interval_s - (now - self._last_fetch_start)
+        """Sleep so two requests are at least ``min_interval_s`` apart, end to start."""
+        if self._last_fetch_end is not None:
+            wait = self.min_interval_s - (time.monotonic() - self._last_fetch_end)
             if wait > 0:
                 self.sleep(wait)
-        self._last_fetch_start = time.monotonic()
 
     def _fetch(self, call: Callable[[], dict[str, Any]]) -> dict[str, Any]:
         self._space_requests()
-        return with_retries(call, self.retry, self.sleep, _FETCH_RETRY_ON)
+        try:
+            return with_retries(call, self.retry, self.sleep, _FETCH_RETRY_ON)
+        finally:
+            self._last_fetch_end = time.monotonic()
 
     def fetch_schedule(self, season: str) -> dict[str, Any]:
         def call() -> dict[str, Any]:

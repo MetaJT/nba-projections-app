@@ -107,7 +107,9 @@ def _run_probe(config: BotConfig, save_dir: Path | None) -> int:
             print(run())
         except Exception as exc:  # report any failure, then go on with the rest
             failed = True
-            print(f"probe failed: {method}: {exc}", file=sys.stderr)
+            text = str(exc) if isinstance(exc, ProviderError) else f"{type(exc).__name__}: {exc}"
+            one_line = text.replace("\r\n", " ").replace("\n", " ").replace("\r", " ")
+            print(f"probe failed: {method}: {one_line}", file=sys.stderr)
 
     def schedule() -> str:
         raw = nba.fetch_schedule(season)
