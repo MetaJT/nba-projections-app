@@ -1,7 +1,7 @@
 # 02: Request spacing from the end of the last call, typed `parse_teams`, readable probe failures
 
 **Feature:** projection-data
-**Status:** todo
+**Status:** merged
 
 > **Cleanup ticket**, cut from these docs/factory/warnings.md rows, which are removed from
 > that file now: data-providers/03 request spacing measured from the start of the previous
